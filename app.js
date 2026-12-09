@@ -1,0 +1,798 @@
+/* Мой иврит — словарь + практика.
+   Данные из data.js (слова), личное (галочки, записи, тексты, ссылки) — в IndexedDB браузера. */
+(() => {
+  "use strict";
+
+  // ---------- утилиты ----------
+  const $ = (sel, root = document) => root.querySelector(sel);
+  const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+  const fmtDate = (ts) => new Date(ts).toLocaleString("ru-RU", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+  const isHebrew = (s) => {
+    const he = (s.match(/[֐-׿]/g) || []).length;
+    const lat = (s.match(/[A-Za-zЀ-ӿ]/g) || []).length;
+    return he > lat;
+  };
+  const splitForms = (he) => he.split(/\s*[-–—]\s*/).map((s) => s.trim()).filter(Boolean);
+  const toast = (msg) => {
+    const t = $("#toast"); t.textContent = msg; t.hidden = false;
+    clearTimeout(toast._t); toast._t = setTimeout(() => (t.hidden = true), 2200);
+  };
+  const parseTime = (v) => {
+    v = String(v || "").trim(); if (!v) return null;
+    if (/^\d+(\.\d+)?$/.test(v)) return +v;
+    const p = v.split(":").map(Number); if (p.some(isNaN)) return null;
+    return p.reduce((a, b) => a * 60 + b, 0);
+  };
+  const fmtTime = (s) => s == null ? "" : `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+
+  // Полная версия — обычный сайт (localhost, GitHub Pages). Артефакт Claude открывается во фрейме-песочнице:
+  // там нет микрофона, встроенного YouTube и скачивания файлов.
+  const LOCAL = window.self === window.top || /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname);
+  document.documentElement.classList.toggle("sandbox", !LOCAL);
+  // свой диалог подтверждения (стандартный в артефакте запрещён)
+  function ask(msg) {
+    return new Promise((res) => {
+      const d = document.createElement("div");
+      d.className = "modal";
+      d.innerHTML = `<div class="modal-box"><p>${esc(msg)}</p><div class="inline" style="justify-content:flex-end"><button data-a="0">Отмена</button><button class="primary danger-bg" data-a="1">Удалить</button></div></div>`;
+      d.addEventListener("click", (e) => { const b = e.target.closest("[data-a]"); if (b || e.target === d) { d.remove(); res(b?.dataset.a === "1"); } });
+      document.body.appendChild(d);
+    });
+  }
+
+  // ---------- модель ----------
+  const LESSONS = (window.LESSONS || []).map((l) => ({
+    ...l,
+    words: l.words.map((w) => ({ ...w, lessonId: l.id, key: `w:${l.id}:${w.he}`, forms: splitForms(w.he) })),
+  }));
+  const WORDS = LESSONS.flatMap((l) => l.words);
+  const lessonKey = (id) => `l:${id}`;
+  const findLesson = (id) => LESSONS.find((l) => l.id === id);
+  const findWord = (key) => WORDS.find((w) => w.key === key);
+  const SEED_PRACTICE = (window.PRACTICE || []).map((p) => ({ ...p, seed: true }));
+  const exKey = (id) => `p:${id}`;
+  // задания: из data.js + свои (хранятся в IndexedDB под ключом p:<id> с полем def)
+  const allExercises = () => [
+    ...SEED_PRACTICE,
+    ...[...cache].filter(([k, v]) => k.startsWith("p:") && v.def).map(([k, v]) => ({ ...v.def, id: k.slice(2), own: true })),
+  ].sort((a, b) => (b.date || "").localeCompare(a.date || ""));
+  const findExercise = (id) => allExercises().find((e) => e.id === id);
+  const exercisesFor = (lessonId) => allExercises().filter((e) => e.lessonId === lessonId);
+
+  // ---------- хранилище (IndexedDB) ----------
+  const DB_NAME = "hebrew-app", STORE = "entities";
+  let db;
+  const cache = new Map();
+  const blank = () => ({ learned: false, recordings: [], sentences: [], links: [], materials: [] });
+  const openDB = () => new Promise((res, rej) => {
+    const r = indexedDB.open(DB_NAME, 1);
+    r.onupgradeneeded = () => r.result.createObjectStore(STORE);
+    r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+  });
+  const loadAll = () => new Promise((res, rej) => {
+    const tx = db.transaction(STORE, "readonly"), st = tx.objectStore(STORE);
+    const req = st.openCursor();
+    req.onsuccess = () => { const c = req.result; if (c) { cache.set(c.key, { ...blank(), ...c.value }); c.continue(); } else res(); };
+    req.onerror = () => rej(req.error);
+  });
+  const get = (key) => cache.get(key) || blank();
+  const put = (key, val) => new Promise((res, rej) => {
+    cache.set(key, val);
+    const tx = db.transaction(STORE, "readwrite"); tx.objectStore(STORE).put(val, key);
+    tx.oncomplete = res; tx.onerror = () => rej(tx.error);
+  });
+  const del = (key) => new Promise((res, rej) => {
+    cache.delete(key);
+    const tx = db.transaction(STORE, "readwrite"); tx.objectStore(STORE).delete(key);
+    tx.oncomplete = res; tx.onerror = () => rej(tx.error);
+  });
+  // слово в практике: по умолчанию — все невыученные
+  const inPractice = (key) => { const v = get(key); return v.practice ?? !v.learned; };
+  const setPractice = (key, on) => update(key, (v) => { v.practice = on; if (on) v.learned = false; });
+  const setLearned = (key, on) => update(key, (v) => { v.learned = on; v.practice = !on; });
+  const update = async (key, fn) => { const v = structuredClone ? { ...get(key) } : get(key); fn(v); await put(key, v); return v; };
+
+  // ---------- озвучка ----------
+  let heVoice = null;
+  const pickVoice = () => {
+    const vs = speechSynthesis.getVoices();
+    heVoice = vs.find((v) => /^he|^iw/i.test(v.lang) && /carmit/i.test(v.name)) || vs.find((v) => /^he|^iw/i.test(v.lang)) || null;
+  };
+  if ("speechSynthesis" in window) { pickVoice(); speechSynthesis.onvoiceschanged = pickVoice; }
+  const rate = () => +$("#rate").value;
+  let fallbackAudio;
+  function speak(text) {
+    text = String(text).replace(/\s*[-–—]\s*/g, ", ");
+    if ("speechSynthesis" in window && heVoice) {
+      speechSynthesis.cancel();
+      const u = new SpeechSynthesisUtterance(text);
+      u.voice = heVoice; u.lang = heVoice.lang; u.rate = rate();
+      speechSynthesis.speak(u);
+      return;
+    }
+    // запасной вариант, если в системе нет голоса иврита
+    const chunks = text.match(/[^.!?,\n]{1,180}[.!?,\n]?/g) || [text];
+    let i = 0;
+    if (fallbackAudio) fallbackAudio.pause();
+    const next = () => {
+      if (i >= chunks.length) return;
+      fallbackAudio = new Audio(`https://translate.google.com/translate_tts?ie=UTF-8&tl=iw&client=tw-ob&q=${encodeURIComponent(chunks[i++])}`);
+      fallbackAudio.playbackRate = rate();
+      fallbackAudio.onended = next;
+      fallbackAudio.play().catch(() => toast("Не нашла голос иврита. Добавь его: Настройки macOS → Универсальный доступ → Устная речь → Голос системы → Hebrew (Carmit)"));
+    };
+    next();
+  }
+
+  // ---------- запись голоса ----------
+  const recorder = { mr: null, chunks: [], onDone: null };
+  async function startRecording(onDone) {
+    if (recorder.mr) return stopRecording();
+    let stream;
+    try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
+    catch (e) { toast("Нет доступа к микрофону: " + e.message); return false; }
+    const mr = new MediaRecorder(stream);
+    recorder.mr = mr; recorder.chunks = []; recorder.onDone = onDone;
+    mr.ondataavailable = (e) => e.data.size && recorder.chunks.push(e.data);
+    mr.onstop = () => {
+      stream.getTracks().forEach((t) => t.stop());
+      const blob = new Blob(recorder.chunks, { type: mr.mimeType || "audio/webm" });
+      const cb = recorder.onDone; recorder.mr = null;
+      document.querySelectorAll("button.rec").forEach((b) => { b.classList.remove("on"); b.textContent = b.dataset.label || "⏺ Записать"; });
+      cb && cb(blob);
+    };
+    mr.start();
+    return true;
+  }
+  function stopRecording() { if (recorder.mr && recorder.mr.state !== "inactive") recorder.mr.stop(); }
+
+  // ---------- YouTube ----------
+  const ytId = (url) => {
+    try {
+      const u = new URL(url);
+      if (/youtu\.be$/.test(u.hostname)) return u.pathname.slice(1).split("/")[0];
+      if (/youtube\.com$/.test(u.hostname.replace(/^www\.|^m\.|^music\./, ""))) {
+        if (u.searchParams.get("v")) return u.searchParams.get("v");
+        const m = u.pathname.match(/\/(shorts|embed|live)\/([^/?]+)/); if (m) return m[2];
+      }
+    } catch {}
+    return null;
+  };
+  const ytStartFromUrl = (url) => {
+    try {
+      const t = new URL(url).searchParams.get("t") || new URL(url).searchParams.get("start");
+      if (!t) return null;
+      const m = t.match(/^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s?)?$/);
+      return m ? (+m[1] || 0) * 3600 + (+m[2] || 0) * 60 + (+m[3] || 0) : null;
+    } catch { return null; }
+  };
+  let ytReady;
+  const loadYT = () => ytReady || (ytReady = new Promise((res) => {
+    window.onYouTubeIframeAPIReady = () => res(window.YT);
+    const s = document.createElement("script"); s.src = "https://www.youtube.com/iframe_api"; document.head.appendChild(s);
+  }));
+  const players = new Map();
+  let fragTimer;
+  async function playFragment(linkId, start, end) {
+    const p = players.get(linkId); if (!p) return Promise.resolve();
+    clearInterval(fragTimer);
+    p.seekTo(start || 0, true); p.playVideo();
+    if (end == null) return Promise.resolve();
+    return new Promise((res) => {
+      fragTimer = setInterval(() => {
+        if (p.getCurrentTime && p.getCurrentTime() >= end) { p.pauseVideo(); clearInterval(fragTimer); res(); }
+      }, 100);
+    });
+  }
+
+  // ---------- роутинг ----------
+  const app = $("#app");
+  function route() {
+    stopRecording(); clearInterval(fragTimer); players.clear(); document.onkeydown = null;
+    if ("speechSynthesis" in window) speechSynthesis.cancel();
+    const h = decodeURIComponent(location.hash.slice(1) || "/");
+    const isPrac = h.startsWith("/practice") || h.startsWith("/p/") || h === "/cards";
+    document.querySelectorAll(".nav a").forEach((a) => a.classList.toggle("on", (a.dataset.nav === "practice") === isPrac));
+    if (h === "/practice") return renderPracticeList();
+    if (h === "/cards") return renderCards();
+    if (h.startsWith("/p/")) return renderPractice({ type: "exercise", key: exKey(h.slice(3)) });
+    if (h.startsWith("/w/")) return renderPractice({ type: "word", key: h.slice(3) });
+    if (h.startsWith("/l/")) return renderPractice({ type: "lesson", key: lessonKey(h.slice(3)) });
+    renderDictionary();
+  }
+  window.addEventListener("hashchange", () => { route(); window.scrollTo(0, 0); });
+
+  // ---------- словарь ----------
+  const ui = { filter: localStorage.getItem("filter") || "all", q: "", hideRu: localStorage.getItem("hideRu") === "1" };
+
+  function renderDictionary() {
+    const q = ui.q.trim().toLowerCase();
+    const lessons = [...LESSONS].sort((a, b) => (b.date || "").localeCompare(a.date || ""));
+    let html = `
+      <div class="toolbar">
+        <input type="text" id="search" placeholder="Поиск по слову или переводу…" value="${esc(ui.q)}">
+        <div class="seg">
+          ${[["all", "Все"], ["todo", "Практикую"], ["done", "Выучено"]].map(([v, t]) => `<button data-filter="${v}" class="${ui.filter === v ? "on" : ""}">${t}</button>`).join("")}
+        </div>
+        <a class="badge prac cards-link" href="#/cards">🃏 Практиковать слова</a>
+        <label class="check-inline"><input type="checkbox" id="hideRu" ${ui.hideRu ? "checked" : ""}> скрыть перевод (проверь себя)</label>
+      </div>`;
+    for (const l of lessons) {
+      const done = l.words.filter((w) => get(w.key).learned).length;
+      const words = l.words.filter((w) => {
+        const learned = get(w.key).learned;
+        if (ui.filter === "todo" && !inPractice(w.key)) return false;
+        if (ui.filter === "done" && !learned) return false;
+        if (q && !(w.he + " " + w.ru + " " + (w.tr || "")).toLowerCase().includes(q)) return false;
+        return true;
+      });
+      if (!words.length && (q || ui.filter !== "all")) continue;
+      const ls = get(lessonKey(l.id));
+      const extras = (l.materials?.length || 0) + ls.materials.length + (l.links?.length || 0) + ls.links.length;
+      html += `
+        <section class="lesson ${ui.hideRu ? "hide-ru" : ""}">
+          <div class="lesson-head">
+            <h2><label class="all-toggle" title="Все слова урока — в практику / убрать"><input type="checkbox" class="practice-all" data-lesson="${esc(l.id)}" ${l.words.every((w) => inPractice(w.key)) ? "checked" : ""}></label><a href="#/l/${encodeURIComponent(l.id)}">${esc(l.title)}</a></h2>
+            <div class="progress">
+              ${exercisesFor(l.id).map((e) => `<a href="#/p/${encodeURIComponent(e.id)}" class="badge prac">📝 ${esc(e.title)}</a>`).join("")}
+              ${extras ? `<a href="#/l/${encodeURIComponent(l.id)}" class="badge">📎 материалы: ${extras}</a>` : `<a href="#/l/${encodeURIComponent(l.id)}" class="badge">+ материалы урока</a>`}
+              <span class="bar"><i style="width:${(done / l.words.length) * 100}%"></i></span>${done}/${l.words.length}
+            </div>
+          </div>
+          ${words.map((w) => {
+            const s = get(w.key);
+            const n = s.recordings.length + s.sentences.length;
+            return `
+            <div class="row ${s.learned ? "learned" : ""}" data-key="${esc(w.key)}">
+              <input type="checkbox" class="learn" ${inPractice(w.key) ? "checked" : ""} title="Практиковать (в карточках)">
+              <div class="row-he" data-open>${esc(w.he.replace(/\s*[-–]\s*/g, " – "))}</div>
+              <div class="row-ru" data-open><span class="ru-text">${esc(w.ru)}</span>${w.tr ? `<small>${esc(w.tr)}</small>` : ""}</div>
+              <div class="row-tools">
+                ${s.learned ? `<span class="badge done-badge" title="Выучено">✓ выучено</span>` : ""}
+                ${n ? `<span class="badge" title="записей и предложений">✍︎ ${n}</span>` : ""}
+                <button class="icon say" title="Послушать">🔊</button>
+              </div>
+            </div>`;
+          }).join("")}
+        </section>`;
+    }
+    app.innerHTML = html;
+
+    $("#search").addEventListener("input", (e) => { ui.q = e.target.value; const pos = e.target.selectionStart; renderDictionary(); const s = $("#search"); s.focus(); s.setSelectionRange(pos, pos); });
+    app.querySelectorAll("[data-filter]").forEach((b) => b.addEventListener("click", () => { ui.filter = b.dataset.filter; localStorage.setItem("filter", ui.filter); renderDictionary(); }));
+    $("#hideRu").addEventListener("change", (e) => { ui.hideRu = e.target.checked; localStorage.setItem("hideRu", ui.hideRu ? "1" : ""); renderDictionary(); });
+    app.querySelectorAll(".practice-all").forEach((cb) => cb.addEventListener("change", async () => {
+      for (const w of findLesson(cb.dataset.lesson).words) await setPractice(w.key, cb.checked);
+      renderDictionary();
+    }));
+    app.querySelectorAll(".row").forEach((row) => {
+      const key = row.dataset.key, w = findWord(key);
+      row.querySelector(".learn").addEventListener("change", async (e) => { await setPractice(key, e.target.checked); renderDictionary(); });
+      row.querySelector(".say").addEventListener("click", () => speak(w.forms.join(", ")));
+      row.querySelectorAll("[data-open]").forEach((el) => el.addEventListener("click", () => (location.hash = `#/w/${encodeURIComponent(key)}`)));
+    });
+  }
+
+  // ---------- страница практики (слово или урок) ----------
+  function renderPractice({ type, key }) {
+    const ex = type === "exercise" ? findExercise(key.slice(2)) : null;
+    if (type === "exercise" && !ex) { location.hash = "#/practice"; return; }
+    const word = type === "word" ? findWord(key) : null;
+    const lesson = ex ? findLesson(ex.lessonId) : word ? findLesson(word.lessonId) : findLesson(key.slice(2));
+    if (!ex && !lesson) { location.hash = "#/"; return; }
+    const s = get(key);
+    const inherited = word ? get(lessonKey(lesson.id)) : blank();
+
+    // слова для подсветки в текстах
+    const hlForms = (word ? [word] : lesson ? lesson.words : []).flatMap((w) => w.forms);
+    const pracLinks = !ex && lesson && exercisesFor(lesson.id).length ? `
+      <div class="section prac-links">
+        <h3>📝 Практика с этими словами</h3>
+        ${exercisesFor(lesson.id).map((e) => `<div class="item"><a href="#/p/${encodeURIComponent(e.id)}">${esc(e.title)}</a> <span class="badge">${esc(e.level || "")}</span> <span class="item-meta">${esc(e.kind || "")}</span>${get(exKey(e.id)).learned ? " ✓" : ""}</div>`).join("")}
+      </div>` : "";
+
+    let hero;
+    if (ex) {
+      hero = `
+        <a class="back" href="#/practice">← Практика</a>
+        <div class="hero">
+          <div class="hero-top">
+            <div>
+              <h2 style="margin:0">${esc(ex.title)}</h2>
+              <div class="tr">${ex.level ? `<span class="badge">Уровень: ${esc(ex.level)}</span> ` : ""}${esc(ex.kind || "")}
+                ${lesson ? ` · слова: <a href="#/l/${encodeURIComponent(lesson.id)}">${esc(lesson.title)}</a>` : ""}</div>
+            </div>
+            <div class="inline">
+              <label class="learned-toggle"><input type="checkbox" id="learned" ${s.learned ? "checked" : ""}> Сделано</label>
+              ${ex.own ? `<button class="icon danger" id="exDel" title="Удалить задание">✕</button>` : ""}
+            </div>
+          </div>
+          <div class="material-body ${isHebrew(ex.text) ? "rtl" : ""}">${highlight(ex.text, hlForms)}</div>
+          ${ex.answer ? `
+          <details class="item answer">
+            <summary class="item-head" style="cursor:pointer"><strong>Ответ для самопроверки — открой после своего перевода</strong>
+              ${isHebrew(ex.answer) ? `<button class="icon" data-say="${esc(ex.answer)}" title="Прочитать вслух">🔊</button>` : ""}</summary>
+            <div class="material-body ${isHebrew(ex.answer) ? "rtl" : ""}">${highlight(ex.answer, hlForms)}</div>
+          </details>` : ""}
+        </div>`;
+    } else if (word) {
+      const idx = lesson.words.indexOf(word);
+      const prev = lesson.words[idx - 1], next = lesson.words[idx + 1];
+      hero = `
+        ${deck.active ? `<a class="back cards-back" href="#/cards">← Вернуться к карточкам</a> &nbsp; ` : ""}<a class="back" href="#/">← Словарь</a>
+        <div class="hero">
+          <div class="hero-top">
+            <div class="forms">${word.forms.map((f) => `<span class="form-chip" data-say="${esc(f)}">${esc(f)} <span class="spk">🔊</span></span>`).join("")}</div>
+            <div class="stack">
+              <label class="learned-toggle"><input type="checkbox" id="practiceToggle" ${inPractice(key) ? "checked" : ""}> Практиковать</label>
+              <label class="learned-toggle"><input type="checkbox" id="learned" ${s.learned ? "checked" : ""}> Выучила</label>
+            </div>
+          </div>
+          <div class="ru">${esc(word.ru)}</div>
+          ${word.tr ? `<div class="tr">${esc(word.tr)}</div>` : ""}
+          ${word.note ? `<div class="note">${esc(word.note)}</div>` : ""}
+          <div class="pager">
+            <span>${prev ? `<a href="#/w/${encodeURIComponent(prev.key)}">← <span class="he">${esc(prev.forms[0])}</span></a>` : ""}</span>
+            <a href="#/l/${encodeURIComponent(lesson.id)}">${esc(lesson.title)}</a>
+            <span>${next ? `<a href="#/w/${encodeURIComponent(next.key)}"><span class="he">${esc(next.forms[0])}</span> →</a>` : ""}</span>
+          </div>
+        </div>`;
+    } else {
+      hero = `
+        <a class="back" href="#/">← Словарь</a>
+        <div class="hero">
+          <h2 style="margin:0 0 8px">${esc(lesson.title)}</h2>
+          <p class="hint" style="margin:0 0 10px;color:var(--muted)">Материалы, ссылки и записи урока видны на странице каждого его слова.</p>
+          <div class="forms">${lesson.words.map((w) => `<a class="form-chip" style="font-size:20px;text-decoration:none;color:inherit" href="#/w/${encodeURIComponent(w.key)}">${esc(w.forms[0])}${get(w.key).learned ? " ✓" : ""}</a>`).join("")}</div>
+        </div>`;
+    }
+
+    const tag = `<span class="from-lesson">из урока</span>`;
+    const seedMaterials = (lesson && !ex ? lesson.materials || [] : []).map((m, i) => ({ ...m, id: "seed" + i, seed: true }));
+    const seedLinks = (lesson && !ex ? lesson.links || [] : []).map((m, i) => ({ ...m, id: "seedl" + i, seed: true }));
+    // на странице слова: свои + из урока; на странице урока: из data.js + свои
+    const links = [...s.links.map((x) => ({ ...x, own: true })), ...(word ? inherited.links : []), ...seedLinks];
+    const materials = [...s.materials.map((x) => ({ ...x, own: true })), ...(word ? inherited.materials : []), ...seedMaterials];
+
+    app.innerHTML = `
+      ${hero}
+      ${pracLinks}
+
+      <div class="section" id="recSection">
+        <h3>🎙 Запись голоса</h3>
+        <p class="hint">${word ? "Придумай предложение с этим словом, напиши его (по желанию) и запиши, как ты его произносишь." : ex ? "Запиши свой устный перевод — целиком или по кусочкам." : "Запиши что-нибудь по теме урока."}</p>
+        <div class="inline">
+          <input type="text" class="he-input" id="recText" dir="auto" placeholder="Предложение (необязательно)" style="flex:1 1 300px;width:auto">
+          ${LOCAL ? `<button class="rec" id="recBtn" data-label="⏺ Записать">⏺ Записать</button>` : `<label class="file-btn">⬆ Загрузить аудио<input type="file" id="recFile" accept="audio/*" hidden></label>`}
+        </div>
+        ${LOCAL ? "" : `<p class="hint" style="margin:8px 0 0">В артефакте браузер не даёт доступ к микрофону — записывай в локальной версии, а здесь можно загрузить готовый аудиофайл (например, из Диктофона).</p>`}
+        <div id="recList">${renderRecordings(s.recordings)}${word && inherited.recordings.length ? `<div class="empty" style="margin-top:14px">Записи урока:</div>${renderRecordings(inherited.recordings, true)}` : ""}</div>
+      </div>
+
+      <div class="section">
+        <h3>⌨️ Печатаю на иврите</h3>
+        <p class="hint">${ex ? "Напиши перевод письменно — можно послушать, как он звучит, и сохранить." : "Напечатай предложение — можно послушать, как оно звучит, и сохранить."}</p>
+        <textarea class="he-input" id="typeArea" dir="rtl" placeholder="כתבי כאן…"></textarea>
+        <div class="typed-check" id="typedCheck"></div>
+        <div class="inline" style="margin-top:8px">
+          <button id="typeSay">🔊 Послушать</button>
+          <button class="primary" id="typeSave">Сохранить предложение</button>
+          <button id="typeToRec" title="Перенести в поле записи">→ 🎙 записать его</button>
+        </div>
+        <div id="sentList">${renderSentences(s.sentences)}</div>
+      </div>
+
+      <div class="section">
+        <h3>🔗 Ссылки: песни, видео, подкасты</h3>
+        <p class="hint">Для YouTube можно указать начало и конец отрывка — и сравнить его со своей записью.</p>
+        <div class="stack">
+          <input type="url" id="linkUrl" placeholder="https://www.youtube.com/watch?v=…  или любая ссылка">
+          <div class="grid2">
+            <input type="text" id="linkTitle" placeholder="Название (например: песня, выпуск подкаста)">
+            <div class="inline" style="flex-wrap:nowrap">
+              <input type="text" id="linkStart" placeholder="начало 1:23">
+              <input type="text" id="linkEnd" placeholder="конец 1:31">
+            </div>
+          </div>
+          <input type="text" id="linkLyric" class="he-input" dir="auto" placeholder="Текст отрывка (необязательно)">
+          <div><button class="primary" id="linkAdd">Добавить ссылку</button></div>
+        </div>
+        <div id="linkList">${links.length ? links.map((l) => renderLink(l, !l.own && !l.seed && word ? tag : "")).join("") : `<div class="empty">Пока нет ссылок.</div>`}</div>
+      </div>
+
+      <div class="section">
+        <h3>📄 Материалы для практики</h3>
+        <p class="hint">Тексты, рассказы, заметки, правила. ${hlForms.length ? `Слова ${word ? "этого слова" : "урока"} подсвечиваются` : "Иврит можно озвучить"} — клик по ним озвучивает.</p>
+        <div class="stack">
+          <input type="text" id="matTitle" placeholder="Название (например: Рассказ для перевода)">
+          <textarea id="matText" dir="auto" placeholder="Вставь текст…"></textarea>
+          <div><button class="primary" id="matAdd">Добавить материал</button></div>
+        </div>
+        <div id="matList">${materials.length ? materials.map((m) => renderMaterial(m, hlForms, !m.own && !m.seed && word ? tag : "")).join("") : `<div class="empty">Пока нет материалов.</div>`}</div>
+      </div>
+    `;
+
+    // --- обработчики ---
+    app.querySelectorAll("[data-say]").forEach((el) => el.addEventListener("click", (e) => { e.preventDefault(); speak(el.dataset.say); }));
+    if (ex && $("#exDel")) $("#exDel").addEventListener("click", async () => {
+      if (!(await ask("Удалить задание вместе с записями к нему?"))) return;
+      await del(key); location.hash = "#/practice";
+    });
+    if (ex) $("#learned").addEventListener("change", (e) => update(key, (v) => (v.learned = e.target.checked)));
+    if (word) {
+      $("#learned").addEventListener("change", async (e) => { await setLearned(key, e.target.checked); $("#practiceToggle").checked = inPractice(key); });
+      $("#practiceToggle").addEventListener("change", async (e) => { await setPractice(key, e.target.checked); $("#learned").checked = get(key).learned; });
+    }
+
+    // запись
+    $("#recFile")?.addEventListener("change", async (e) => {
+      const f = e.target.files[0]; if (!f) return;
+      const text = $("#recText").value.trim();
+      await update(key, (v) => (v.recordings = [{ id: uid(), blob: f, text, date: Date.now() }, ...v.recordings]));
+      toast("Аудио сохранено"); rerender();
+    });
+    const recBtn = $("#recBtn");
+    recBtn?.addEventListener("click", async () => {
+      if (recorder.mr) return stopRecording();
+      const ok = await startRecording(async (blob) => {
+        const text = $("#recText").value.trim();
+        await update(key, (v) => (v.recordings = [{ id: uid(), blob, text, date: Date.now() }, ...v.recordings]));
+        toast("Запись сохранена"); rerender();
+      });
+      if (ok) { recBtn.classList.add("on"); recBtn.textContent = "⏹ Стоп"; }
+    });
+    bindRecordingList(key);
+
+    // печать
+    const area = $("#typeArea"), check = $("#typedCheck");
+    if (word) area.addEventListener("input", () => {
+      const t = area.value.trim(); if (!t) { check.textContent = ""; return; }
+      const hit = word.forms.some((f) => tokenMatches(t, f));
+      check.className = "typed-check " + (hit ? "ok" : "no");
+      check.textContent = hit ? "✓ слово есть в предложении" : "слова пока нет в предложении";
+    });
+    $("#typeSay").addEventListener("click", () => area.value.trim() && speak(area.value));
+    $("#typeSave").addEventListener("click", async () => {
+      const t = area.value.trim(); if (!t) return;
+      await update(key, (v) => (v.sentences = [{ id: uid(), text: t, date: Date.now() }, ...v.sentences]));
+      area.value = ""; check.textContent = ""; $("#sentList").innerHTML = renderSentences(get(key).sentences); bindSentences(key);
+      toast("Предложение сохранено");
+    });
+    $("#typeToRec").addEventListener("click", () => { $("#recText").value = area.value.trim(); $("#recSection").scrollIntoView({ behavior: "smooth" }); });
+    bindSentences(key);
+
+    // ссылки
+    $("#linkAdd").addEventListener("click", async () => {
+      const url = $("#linkUrl").value.trim(); if (!url) return toast("Вставь ссылку");
+      let start = parseTime($("#linkStart").value); if (start == null) start = ytStartFromUrl(url);
+      const end = parseTime($("#linkEnd").value);
+      const link = { id: uid(), url, title: $("#linkTitle").value.trim(), start, end, lyric: $("#linkLyric").value.trim(), date: Date.now() };
+      await update(key, (v) => (v.links = [link, ...v.links]));
+      rerender();
+    });
+    bindLinks(key, links);
+
+    // материалы
+    $("#matAdd").addEventListener("click", async () => {
+      const text = $("#matText").value.trim(); if (!text) return toast("Вставь текст");
+      await update(key, (v) => (v.materials = [{ id: uid(), title: $("#matTitle").value.trim(), text, date: Date.now() }, ...v.materials]));
+      rerender();
+    });
+    app.querySelectorAll("[data-mat-del]").forEach((b) => b.addEventListener("click", async (e) => {
+      e.preventDefault();
+      if (!(await ask("Удалить материал?"))) return;
+      await update(key, (v) => (v.materials = v.materials.filter((m) => m.id !== b.dataset.matDel))); rerender();
+    }));
+    app.querySelectorAll("[data-mat-say]").forEach((b) => b.addEventListener("click", (e) => {
+      e.preventDefault();
+      const m = materials.find((x) => x.id === b.dataset.matSay); m && speak(m.text);
+    }));
+    app.querySelectorAll("mark.hl").forEach((m) => m.addEventListener("click", () => speak(m.textContent)));
+
+    function rerender() { const y = window.scrollY; renderPractice({ type, key }); window.scrollTo(0, y); }
+  }
+
+  // ---------- карточки ----------
+  const deck = { active: false, order: [], learned: 0, seen: 0, flipped: false, dir: localStorage.getItem("cardDir") || "he", lesson: localStorage.getItem("cardLesson") || "" };
+  const shuffle = (a) => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+  function startDeck() {
+    deck.order = shuffle(WORDS.filter((w) => inPractice(w.key) && (!deck.lesson || w.lessonId === deck.lesson)).map((w) => w.key));
+    deck.active = deck.order.length > 0; deck.learned = 0; deck.seen = 0; deck.flipped = false;
+  }
+  // слово уходит назад в колоду — в случайное место, но не сразу следующим
+  function putBack() {
+    const k = deck.order.shift();
+    const n = deck.order.length;
+    const pos = n === 0 ? 0 : 1 + Math.floor(Math.random() * n);
+    deck.order.splice(Math.min(pos, n), 0, k);
+    deck.flipped = false; deck.seen++;
+  }
+  function renderCards() {
+    if (!deck.active || !deck.order.length) startDeck();
+    const w = findWord(deck.order[0]);
+    const lessonsOpt = `<option value="">все уроки</option>${LESSONS.map((l) => `<option value="${esc(l.id)}" ${deck.lesson === l.id ? "selected" : ""}>${esc(l.title)}</option>`).join("")}`;
+    const head = `
+      <a class="back" href="#/practice">← Практика</a>
+      <div class="toolbar cards-bar">
+        <select id="cardLesson" style="width:auto">${lessonsOpt}</select>
+        <div class="seg">
+          <button data-dir="he" class="${deck.dir === "he" ? "on" : ""}">иврит → перевод</button>
+          <button data-dir="ru" class="${deck.dir === "ru" ? "on" : ""}">перевод → иврит</button>
+        </div>
+        <span class="item-meta">в колоде: ${deck.order.length} · выучено за сессию: ${deck.learned}</span>
+      </div>`;
+    if (!w) {
+      app.innerHTML = head + `<div class="section" style="text-align:center;padding:40px">
+        <h3>${deck.learned ? "🎉 Все слова выучены!" : "Нет слов для практики"}</h3>
+        <p class="hint">Отметь галочкой «практиковать» слова в <a href="#/">словаре</a>.</p></div>`;
+    } else {
+      const heSide = `<div class="card-he">${w.forms.map(esc).join(" – ")}</div>`;
+      const ruSide = `<div class="card-ru">${esc(w.ru)}</div>`;
+      const front = deck.dir === "he" ? heSide : ruSide;
+      const back = `
+        ${deck.dir === "he" ? ruSide : heSide}
+        <div class="card-tr">${esc(w.tr || "")}</div>
+        ${w.note ? `<div class="note">${esc(w.note)}</div>` : ""}
+        <button class="icon say-card" title="Послушать ещё раз">🔊</button>`;
+      app.innerHTML = head + `
+        <div class="flashcard ${deck.flipped ? "flipped" : ""}" id="card" title="Клик или пробел — перевернуть">
+          <div class="card-face">${front}${deck.flipped ? `<hr>${back}` : `<div class="item-meta card-hint">Не помнишь? Нажми на карточку, чтобы перевернуть</div>`}</div>
+        </div>
+        <div class="card-actions">
+          ${deck.flipped ? "" : `<button class="primary" id="flip">↻ Перевернуть</button>`}
+          <button id="cLearned">✓ Выучила</button>
+          <button id="cBack">↺ Вернуться (дальше)</button>
+          <a class="btn" id="cMore" href="#/w/${encodeURIComponent(w.key)}">🎯 Практиковать больше →</a>
+        </div>`;
+      const flip = () => { if (deck.flipped) return; deck.flipped = true; renderCards(); speak(w.forms.join(", ")); };
+      $("#card").addEventListener("click", (e) => { if (e.target.closest(".say-card")) return; flip(); });
+      $("#flip")?.addEventListener("click", flip);
+      app.querySelector(".say-card")?.addEventListener("click", () => speak(w.forms.join(", ")));
+      $("#cLearned").addEventListener("click", async () => { await setLearned(w.key, true); deck.order.shift(); deck.learned++; deck.flipped = false; toast("Выучено ✓"); renderCards(); });
+      $("#cBack").addEventListener("click", () => { putBack(); renderCards(); });
+      $("#cMore").addEventListener("click", () => { update(w.key, (v) => (v.hard = (v.hard || 0) + 1)); putBack(); });
+      document.onkeydown = (e) => {
+        if (e.target.matches("input,textarea,select")) return;
+        if (e.code === "Space") { e.preventDefault(); flip(); }
+        if (e.key === "ArrowRight") { putBack(); renderCards(); }
+      };
+    }
+    $("#cardLesson").addEventListener("change", (e) => { deck.lesson = e.target.value; localStorage.setItem("cardLesson", deck.lesson); startDeck(); renderCards(); });
+    app.querySelectorAll("[data-dir]").forEach((b) => b.addEventListener("click", () => { deck.dir = b.dataset.dir; localStorage.setItem("cardDir", deck.dir); deck.flipped = false; renderCards(); }));
+  }
+
+  // ---------- раздел «Практика» ----------
+  const LEVELS = ["Алеф", "Бет", "Гимель", "Далет", "Хей"];
+  function renderPracticeList() {
+    const list = allExercises();
+    const byLevel = {};
+    for (const e of list) (byLevel[e.level || "Без уровня"] ||= []).push(e);
+    const order = [...LEVELS, ...Object.keys(byLevel).filter((l) => !LEVELS.includes(l))].filter((l) => byLevel[l]);
+    const deckSize = WORDS.filter((w) => inPractice(w.key)).length;
+    app.innerHTML = `
+      <div class="section cards-entry">
+        <div>
+          <h3>🃏 Практиковать слова</h3>
+          <p class="hint" style="margin:0">Карточки в случайном порядке — все слова с галочкой «практиковать» (${deckSize}).</p>
+        </div>
+        <a class="btn primary" href="#/cards">Начать</a>
+      </div>
+      <details class="section add-ex">
+        <summary style="cursor:pointer"><strong>+ Добавить задание</strong></summary>
+        <div class="stack" style="margin-top:12px">
+          <input type="text" id="exTitle" placeholder="Название (например: Рассказ про море)">
+          <div class="grid2">
+            <select id="exLevel">${LEVELS.map((l) => `<option>${l}</option>`).join("")}</select>
+            <select id="exLesson"><option value="">— к какому уроку слов —</option>${LESSONS.map((l) => `<option value="${esc(l.id)}">${esc(l.title)}</option>`).join("")}</select>
+          </div>
+          <input type="text" id="exKind" placeholder="Что сделать (например: Устный перевод на иврит)">
+          <textarea id="exText" dir="auto" placeholder="Текст задания…" style="min-height:140px"></textarea>
+          <textarea id="exAnswer" dir="auto" placeholder="Ответ / эталон для самопроверки (необязательно)"></textarea>
+          <div><button class="primary" id="exAdd">Сохранить задание</button></div>
+        </div>
+      </details>
+      ${list.length ? order.map((lvl) => `
+        <section class="lesson">
+          <div class="lesson-head"><h2>Уровень: ${esc(lvl)}</h2><span class="progress">${byLevel[lvl].filter((e) => get(exKey(e.id)).learned).length}/${byLevel[lvl].length} сделано</span></div>
+          ${byLevel[lvl].map((e) => {
+            const st = get(exKey(e.id)), l = findLesson(e.lessonId);
+            const n = st.recordings.length + st.sentences.length;
+            return `
+            <a class="ex-row ${st.learned ? "learned" : ""}" href="#/p/${encodeURIComponent(e.id)}">
+              <span class="ex-done">${st.learned ? "✓" : "○"}</span>
+              <span><strong>${esc(e.title)}</strong><small>${esc(e.kind || "")}${l ? ` · слова: ${esc(l.title)}` : ""}</small></span>
+              <span>${n ? `<span class="badge">🎙 ${n}</span>` : ""}</span>
+            </a>`;
+          }).join("")}
+        </section>`).join("") : `<div class="empty">Пока нет заданий.</div>`}`;
+    $("#exAdd").addEventListener("click", async () => {
+      const text = $("#exText").value.trim(), title = $("#exTitle").value.trim();
+      if (!title || !text) return toast("Нужны название и текст");
+      const id = uid();
+      await update(exKey(id), (v) => (v.def = {
+        title, text, level: $("#exLevel").value, kind: $("#exKind").value.trim(),
+        lessonId: $("#exLesson").value || null, answer: $("#exAnswer").value.trim(), date: new Date().toISOString().slice(0, 10),
+      }));
+      location.hash = `#/p/${encodeURIComponent(id)}`;
+    });
+  }
+
+  // совпадение формы слова с токеном, с учётом приставок ו ה ב ל מ ש כ
+  function tokenMatches(text, form) {
+    const tokens = text.match(/[֐-׿"'״׳]+/g) || [];
+    const bare = (x) => x.replace(/[֑-ׇ]/g, "");
+    const f = bare(form);
+    return tokens.some((t) => { t = bare(t); return t === f || (t.length > f.length && t.endsWith(f) && /^[והבלמשכ]{1,3}$/.test(t.slice(0, t.length - f.length))); });
+  }
+
+  function highlight(text, forms) {
+    const out = esc(text);
+    if (!forms.length) return out;
+    return out.replace(/[֐-׿"'״׳]+/g, (tok) => (forms.some((f) => tokenMatches(tok, f)) ? `<mark class="hl">${tok}</mark>` : tok));
+  }
+
+  function renderRecordings(list, readonly = false) {
+    if (!list.length) return readonly ? "" : `<div class="empty">Пока нет записей.</div>`;
+    return list.map((r) => `
+      <div class="item" data-rec="${r.id}">
+        <div class="item-head">
+          <div class="item-text">${esc(r.text) || `<span class="item-meta">без текста</span>`}</div>
+          <div class="inline">
+            ${r.text ? `<button class="icon" data-say="${esc(r.text)}" title="Как звучит правильно">🔊</button>` : ""}
+            ${readonly ? "" : `<button class="icon danger" data-rec-del="${r.id}" title="Удалить">✕</button>`}
+          </div>
+        </div>
+        <audio controls preload="metadata" data-rec-audio="${r.id}"></audio>
+        <div class="item-meta">${fmtDate(r.date)}</div>
+      </div>`).join("");
+  }
+  const blobUrls = new Map();
+  const blobUrl = (r) => { if (!blobUrls.has(r.id)) blobUrls.set(r.id, URL.createObjectURL(r.blob)); return blobUrls.get(r.id); };
+  function allRecordings(key) {
+    const w = findWord(key);
+    return [...get(key).recordings, ...(w ? get(lessonKey(w.lessonId)).recordings : [])];
+  }
+  function bindRecordingList(key) {
+    const recs = allRecordings(key);
+    app.querySelectorAll("[data-rec-audio]").forEach((a) => { const r = recs.find((x) => x.id === a.dataset.recAudio); if (r) a.src = blobUrl(r); });
+    app.querySelectorAll("#recList [data-say]").forEach((el) => el.addEventListener("click", () => speak(el.dataset.say)));
+    app.querySelectorAll("[data-rec-del]").forEach((b) => b.addEventListener("click", async () => {
+      if (!(await ask("Удалить запись?"))) return;
+      await update(key, (v) => (v.recordings = v.recordings.filter((r) => r.id !== b.dataset.recDel)));
+      b.closest(".item").remove();
+    }));
+  }
+
+  function renderSentences(list) {
+    if (!list.length) return "";
+    return list.map((x) => `
+      <div class="item">
+        <div class="item-head">
+          <div class="item-text">${esc(x.text)}</div>
+          <div class="inline">
+            <button class="icon" data-say="${esc(x.text)}" title="Послушать">🔊</button>
+            <button class="icon" data-sent-rec="${esc(x.text)}" title="Записать это предложение">🎙</button>
+            <button class="icon danger" data-sent-del="${x.id}" title="Удалить">✕</button>
+          </div>
+        </div>
+        <div class="item-meta">${fmtDate(x.date)}</div>
+      </div>`).join("");
+  }
+  function bindSentences(key) {
+    const box = $("#sentList");
+    box.querySelectorAll("[data-say]").forEach((el) => el.addEventListener("click", () => speak(el.dataset.say)));
+    box.querySelectorAll("[data-sent-rec]").forEach((el) => el.addEventListener("click", () => { $("#recText").value = el.dataset.sentRec; $("#recSection").scrollIntoView({ behavior: "smooth" }); }));
+    box.querySelectorAll("[data-sent-del]").forEach((b) => b.addEventListener("click", async () => {
+      await update(key, (v) => (v.sentences = v.sentences.filter((x) => x.id !== b.dataset.sentDel)));
+      b.closest(".item").remove();
+    }));
+  }
+
+  function renderLink(l, tag) {
+    const id = ytId(l.url);
+    const range = l.start != null || l.end != null ? ` · отрывок ${fmtTime(l.start ?? 0)}${l.end != null ? "–" + fmtTime(l.end) : ""}` : "";
+    return `
+      <div class="item" data-link="${l.id}">
+        <div class="item-head">
+          <div><a href="${esc(l.url)}" target="_blank" rel="noopener">${esc(l.title || l.url)}</a> ${tag}<span class="item-meta">${range}</span></div>
+          ${l.own ? `<button class="icon danger" data-link-del="${l.id}" title="Удалить">✕</button>` : ""}
+        </div>
+        ${l.lyric ? `<div class="item-text" style="margin-top:6px">${esc(l.lyric)} <button class="icon" data-say="${esc(l.lyric)}">🔊</button></div>` : ""}
+        ${id && !LOCAL ? `<div class="item-meta">Плеер и сравнение с записью — в локальной версии; здесь ссылка открывается на YouTube.</div>` : ""}
+        ${id && LOCAL ? `
+          <div class="yt-wrap"><div id="yt-${l.id}"></div></div>
+          <div class="compare">
+            <button data-frag="${l.id}">▶ Отрывок</button>
+            <button data-mine="${l.id}">▶ Моя последняя запись</button>
+            <button data-both="${l.id}">▶ Отрывок → моя запись</button>
+            <button class="rec" data-after="${l.id}" data-label="⏺ Отрывок → записать себя">⏺ Отрывок → записать себя</button>
+          </div>` : ""}
+      </div>`;
+  }
+  function bindLinks(key, links) {
+    app.querySelectorAll("[data-link-del]").forEach((b) => b.addEventListener("click", async () => {
+      if (!(await ask("Удалить ссылку?"))) return;
+      await update(key, (v) => (v.links = v.links.filter((x) => x.id !== b.dataset.linkDel)));
+      b.closest(".item").remove();
+    }));
+    app.querySelectorAll("#linkList [data-say]").forEach((el) => el.addEventListener("click", () => speak(el.dataset.say)));
+    const ytLinks = LOCAL ? links.filter((l) => ytId(l.url)) : [];
+    if (!ytLinks.length) return;
+    loadYT().then((YT) => {
+      for (const l of ytLinks) {
+        const el = document.getElementById("yt-" + l.id); if (!el) continue;
+        const p = new YT.Player(el, { videoId: ytId(l.url), playerVars: { start: Math.floor(l.start || 0), rel: 0, playsinline: 1 } });
+        players.set(l.id, p);
+      }
+    });
+    const byId = (id) => links.find((x) => x.id === id);
+    const lastRec = () => allRecordings(key)[0];
+    const playMine = () => new Promise((res) => {
+      const r = lastRec(); if (!r) { toast("Пока нет записей"); return res(); }
+      const a = new Audio(blobUrl(r)); a.onended = res; a.play();
+    });
+    app.querySelectorAll("[data-frag]").forEach((b) => b.addEventListener("click", () => { const l = byId(b.dataset.frag); playFragment(l.id, l.start, l.end); }));
+    app.querySelectorAll("[data-mine]").forEach((b) => b.addEventListener("click", playMine));
+    app.querySelectorAll("[data-both]").forEach((b) => b.addEventListener("click", async () => {
+      const l = byId(b.dataset.both);
+      if (l.end == null) return toast("Укажи конец отрывка, чтобы проиграть их подряд");
+      await playFragment(l.id, l.start, l.end); await playMine();
+    }));
+    app.querySelectorAll("[data-after]").forEach((b) => b.addEventListener("click", async () => {
+      if (recorder.mr) return stopRecording();
+      const l = byId(b.dataset.after);
+      if (l.end == null) return toast("Укажи конец отрывка");
+      await playFragment(l.id, l.start, l.end);
+      const ok = await startRecording(async (blob) => {
+        await update(key, (v) => (v.recordings = [{ id: uid(), blob, text: l.lyric || ("Повтор: " + (l.title || "отрывок")), date: Date.now() }, ...v.recordings]));
+        toast("Запись сохранена"); const y = window.scrollY; route(); window.scrollTo(0, y);
+      });
+      if (ok) { b.classList.add("on"); b.textContent = "⏹ Стоп"; }
+    }));
+  }
+
+  function renderMaterial(m, forms, tag) {
+    const rtl = isHebrew(m.text);
+    return `
+      <details class="item" ${(m.own || m.seed) && !m.collapsed ? "open" : ""}>
+        <summary class="item-head" style="cursor:pointer">
+          <strong>${esc(m.title || "Без названия")} ${tag}</strong>
+          <span class="inline">
+            ${rtl ? `<button class="icon" data-mat-say="${m.id}" title="Прочитать вслух">🔊</button>` : ""}
+            ${m.own ? `<button class="icon danger" data-mat-del="${m.id}" title="Удалить">✕</button>` : ""}
+          </span>
+        </summary>
+        <div class="material-body ${rtl ? "rtl" : ""}">${highlight(m.text, forms)}</div>
+      </details>`;
+  }
+
+  // ---------- резервная копия ----------
+  const blobToDataURL = (b) => new Promise((res) => { const r = new FileReader(); r.onload = () => res(r.result); r.readAsDataURL(b); });
+  $("#exportBtn").addEventListener("click", async () => {
+    const out = {};
+    for (const [k, v] of cache) {
+      out[k] = { ...v, recordings: await Promise.all(v.recordings.map(async (r) => ({ ...r, blob: await blobToDataURL(r.blob) }))) };
+    }
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([JSON.stringify({ app: "hebrew", version: 1, date: Date.now(), data: out })], { type: "application/json" }));
+    a.download = `hebrew-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+  });
+  $("#importInput").addEventListener("change", async (e) => {
+    const f = e.target.files[0]; if (!f) return;
+    try {
+      const j = JSON.parse(await f.text());
+      if (j.app !== "hebrew") throw new Error("это не резервная копия приложения");
+      for (const [k, v] of Object.entries(j.data)) {
+        v.recordings = await Promise.all((v.recordings || []).map(async (r) => ({ ...r, blob: await (await fetch(r.blob)).blob() })));
+        await put(k, { ...blank(), ...v });
+      }
+      toast("Восстановлено"); route();
+    } catch (err) { toast("Не получилось: " + err.message); }
+    e.target.value = "";
+  });
+
+  // ---------- старт ----------
+  openDB().then((d) => { db = d; return loadAll(); }).then(route).catch((e) => { app.innerHTML = `<p>Ошибка хранилища: ${esc(e.message)}</p>`; });
+})();

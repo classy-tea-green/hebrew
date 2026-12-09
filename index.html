@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Мой иврит</title>
+  <meta name="claude:search" content="Личное приложение для изучения иврита: словарь слов с переводом на русский, озвучкой и транскрипцией, карточки для тренировки в случайном порядке, раздел практики с заданиями по уровням. На странице слова можно писать предложения, сохранять ссылки на песни и подкасты и тексты для практики. Спокойный светлый интерфейс с зелёными акцентами.">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="top">
+    <div class="left">
+      <a href="#/" class="brand">עברית</a>
+      <nav class="nav">
+        <a href="#/" data-nav="dict">Словарь</a>
+        <a href="#/practice" data-nav="practice">Практика</a>
+      </nav>
+    </div>
+    <div class="top-actions">
+      <label class="rate">Скорость озвучки
+        <select id="rate">
+          <option value="1">обычная</option>
+          <option value="0.75">медленно</option>
+          <option value="0.55">очень медленно</option>
+        </select>
+      </label>
+      <button class="ghost" id="exportBtn" title="Сохранить всё (записи, ссылки, тексты) в файл">Резервная копия</button>
+      <label class="ghost file-btn" title="Загрузить из резервной копии">Восстановить
+        <input type="file" id="importInput" accept=".json" hidden>
+      </label>
+    </div>
+  </header>
+  <main id="app"></main>
+  <div id="toast" class="toast" hidden></div>
+
+  <script src="data.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
