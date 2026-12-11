@@ -853,7 +853,7 @@
         <div class="flashcard ${deck.flipped ? "flipped" : ""} ${x ? "is-phrase" : ""}" id="card" title="Нажми или пробел — перевернуть">
           ${x ? `<span class="card-kind">фраза</span>` : ""}
           <span class="flip-ico" title="Перевернуть">${ICON.flip}</span>
-          <div class="card-face">${deck.flipped ? back : `${front}<div class="item-meta card-hint">${ICON.flip} не помнишь — переверни</div>`}</div>
+          <div class="card-face">${deck.flipped ? back : front}</div>
         </div>
         <div class="card-actions">
           <button id="cPrev" class="nav-btn" ${deck.hist.length ? "" : "disabled"} title="Предыдущая карточка (←)">${ICON.prev}<span>Назад</span></button>
