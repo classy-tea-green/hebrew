@@ -866,7 +866,7 @@
           </div>
           <button id="cNext" class="nav-btn primary" title="Следующая карточка (→)"><span>Дальше</span>${ICON.next}</button>
         </div>`;
-      const flip = () => { deck.flipped = !deck.flipped; renderCards(); if (deck.flipped) speak(heText); };
+      const flip = () => { deck.flipped = !deck.flipped; renderCards(); };
       $("#card").addEventListener("click", (e) => { if (e.target.closest(".say-card, a")) return; flip(); });
       app.querySelector(".say-card")?.addEventListener("click", () => speak(heText));
       $("#cLearned").addEventListener("click", async () => {
