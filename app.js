@@ -31,11 +31,11 @@
   const LOCAL = window.self === window.top || /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname);
   document.documentElement.classList.toggle("sandbox", !LOCAL);
   // свой диалог подтверждения (стандартный в артефакте запрещён)
-  function ask(msg) {
+  function ask(msg, ok = "Удалить") {
     return new Promise((res) => {
       const d = document.createElement("div");
       d.className = "modal";
-      d.innerHTML = `<div class="modal-box"><p>${esc(msg)}</p><div class="inline" style="justify-content:flex-end"><button data-a="0">Отмена</button><button class="primary danger-bg" data-a="1">Удалить</button></div></div>`;
+      d.innerHTML = `<div class="modal-box"><p>${esc(msg)}</p><div class="inline" style="justify-content:flex-end"><button data-a="0">Отмена</button><button class="primary ${ok === "Удалить" ? "danger-bg" : ""}" data-a="1">${esc(ok)}</button></div></div>`;
       d.addEventListener("click", (e) => { const b = e.target.closest("[data-a]"); if (b || e.target === d) { d.remove(); res(b?.dataset.a === "1"); } });
       document.body.appendChild(d);
     });
@@ -86,6 +86,7 @@
   const put = (key, val) => new Promise((res, rej) => {
     cache.set(key, val);
     const tx = db.transaction(STORE, "readwrite"); tx.objectStore(STORE).put(val, key);
+    scheduleSync();
     tx.oncomplete = res; tx.onerror = () => rej(tx.error);
   });
   // ---------- свои слова (добавленные из подсказок) ----------
@@ -136,6 +137,7 @@
   const del = (key) => new Promise((res, rej) => {
     cache.delete(key);
     const tx = db.transaction(STORE, "readwrite"); tx.objectStore(STORE).delete(key);
+    scheduleSync();
     tx.oncomplete = res; tx.onerror = () => rej(tx.error);
   });
   // слово в практике: по умолчанию — все невыученные
@@ -1055,48 +1057,149 @@
     tx.oncomplete = () => res(req?.result); tx.onerror = () => rej(tx.error);
   });
   const BACKUP_NAME = "hebrew-backup.json";
-  const exportBtn = $("#exportBtn");
-  const showLast = () => { const t = localStorage.getItem("lastBackup"); exportBtn.title = (t ? `Последняя копия: ${fmtDate(+t)}. ` : "") + ("showSaveFilePicker" in window ? "Перезаписывает тот же файл. Shift+клик — выбрать другой файл." : "Сохранить всё в файл."); };
-  showLast();
   async function backupData() {
     const out = {};
     for (const [k, v] of cache) out[k] = { ...v, recordings: await Promise.all(v.recordings.map(async (r) => ({ ...r, blob: await blobToDataURL(r.blob) }))) };
     return new Blob([JSON.stringify({ app: "hebrew", version: 1, date: Date.now(), data: out })], { type: "application/json" });
   }
-  exportBtn.addEventListener("click", async (e) => {
+  let restoring = false;
+  async function restoreFrom(j) {
+    if (j.app !== "hebrew") throw new Error("это не резервная копия приложения");
+    restoring = true;
     try {
-      if ("showSaveFilePicker" in window) {
-        let h = e.shiftKey ? null : await meta("readonly", (st) => st.get("backupFile"));
-        if (h && (await h.queryPermission({ mode: "readwrite" })) !== "granted" && (await h.requestPermission({ mode: "readwrite" })) !== "granted") h = null;
-        if (!h) {
-          h = await window.showSaveFilePicker({ suggestedName: BACKUP_NAME, types: [{ description: "Резервная копия", accept: { "application/json": [".json"] } }] });
-          await meta("readwrite", (st) => st.put(h, "backupFile"));
-        }
-        const w = await h.createWritable(); await w.write(await backupData()); await w.close();
-        toast(`Копия обновлена: ${h.name}`);
-      } else {
-        const a = document.createElement("a");
-        a.href = URL.createObjectURL(await backupData()); a.download = BACKUP_NAME; a.click();
-        toast("Копия сохранена в «Загрузки»");
-      }
-      localStorage.setItem("lastBackup", Date.now()); showLast();
-    } catch (err) {
-      if (err.name !== "AbortError") toast("Не получилось сохранить: " + err.message);
-    }
-  });
-  $("#importInput").addEventListener("change", async (e) => {
-    const f = e.target.files[0]; if (!f) return;
-    try {
-      const j = JSON.parse(await f.text());
-      if (j.app !== "hebrew") throw new Error("это не резервная копия приложения");
       for (const [k, v] of Object.entries(j.data)) {
         v.recordings = await Promise.all((v.recordings || []).map(async (r) => ({ ...r, blob: await (await fetch(r.blob)).blob() })));
         await put(k, { ...blank(), ...v });
       }
-      toast("Восстановлено"); refreshUserWords(); route();
-    } catch (err) { toast("Не получилось: " + err.message); }
-    e.target.value = "";
-  });
+    } finally { restoring = false; }
+    refreshUserWords(); route();
+  }
+
+  // --- копия в закрытый репозиторий GitHub (classy-tea-green/hebrew-data), автоматически после изменений ---
+  const DATA_REPO = "classy-tea-green/hebrew-data", DATA_FILE = "backup.json";
+  const ghToken = () => localStorage.getItem("ghToken") || "";
+  const ghUrl = `https://api.github.com/repos/${DATA_REPO}/contents/${DATA_FILE}`;
+  const ghHeaders = (accept = "application/vnd.github+json") => ({ Authorization: `Bearer ${ghToken()}`, Accept: accept, "X-GitHub-Api-Version": "2022-11-28" });
+  const syncEl = $("#syncState");
+  let syncTimer = null, syncing = false, syncAgain = false;
+  function setSync(state) {
+    const t = localStorage.getItem("lastCloud");
+    syncEl.textContent = !ghToken() ? "" : state === "saving" ? "· сохраняю…" : state === "error" ? "· ошибка" : state === "pending" ? "· есть изменения" : t ? `· ${new Date(+t).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" })}` : "";
+    syncEl.className = "sync-state " + (state || "");
+  }
+  function scheduleSync() {
+    if (restoring || !LOCAL || !ghToken()) return;
+    clearTimeout(syncTimer); setSync("pending");
+    syncTimer = setTimeout(() => cloudSave().catch(() => {}), 30000);
+  }
+  async function cloudSave() {
+    if (!ghToken()) return;
+    clearTimeout(syncTimer); syncTimer = null;
+    if (syncing) { syncAgain = true; return; }
+    syncing = true; setSync("saving");
+    try {
+      const content = (await blobToDataURL(await backupData())).split(",")[1];
+      let sha;
+      const g = await fetch(ghUrl, { headers: ghHeaders(), cache: "no-store" });
+      if (g.ok) sha = (await g.json()).sha; else if (g.status !== 404) throw new Error(`GitHub ${g.status}`);
+      const r = await fetch(ghUrl, { method: "PUT", headers: ghHeaders(), body: JSON.stringify({ message: `Копия ${new Date().toLocaleString("ru-RU")}`, content, sha }) });
+      if (!r.ok) throw new Error(`GitHub ${r.status}: ${(await r.json().catch(() => ({}))).message || ""}`);
+      localStorage.setItem("lastCloud", Date.now()); setSync("ok");
+    } catch (e) { setSync("error"); throw e; }
+    finally { syncing = false; if (syncAgain) { syncAgain = false; scheduleSync(); } }
+  }
+  async function cloudRestore() {
+    const r = await fetch(ghUrl, { headers: ghHeaders("application/vnd.github.raw+json"), cache: "no-store" });
+    if (r.status === 404) throw new Error("в GitHub пока нет копии");
+    if (!r.ok) throw new Error(`GitHub ${r.status}`);
+    await restoreFrom(await r.json());
+  }
+  // уходишь со страницы с несохранёнными изменениями — пробуем сохранить сразу
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden" && syncTimer) cloudSave().catch(() => {}); });
+  setSync();
+
+  // --- файл: Chrome/Edge перезаписывают один выбранный файл, Safari скачивает в «Загрузки» ---
+  async function fileSave(pickNew) {
+    if ("showSaveFilePicker" in window) {
+      let h = pickNew ? null : await meta("readonly", (st) => st.get("backupFile"));
+      if (h && (await h.queryPermission({ mode: "readwrite" })) !== "granted" && (await h.requestPermission({ mode: "readwrite" })) !== "granted") h = null;
+      if (!h) {
+        h = await window.showSaveFilePicker({ suggestedName: BACKUP_NAME, types: [{ description: "Резервная копия", accept: { "application/json": [".json"] } }] });
+        await meta("readwrite", (st) => st.put(h, "backupFile"));
+      }
+      const w = await h.createWritable(); await w.write(await backupData()); await w.close();
+      return `Копия обновлена: ${h.name}`;
+    }
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(await backupData()); a.download = BACKUP_NAME; a.click();
+    return "Копия сохранена в «Загрузки»";
+  }
+
+  // --- окно «Копия» ---
+  function openBackup() {
+    const d = document.createElement("div");
+    d.className = "modal";
+    const t = localStorage.getItem("lastCloud");
+    d.innerHTML = `<div class="modal-box wide">
+      <button class="icon hp-close" data-close>✕</button>
+      <h3>☁ Резервная копия</h3>
+      ${ghToken() ? `
+        <p>Автосохранение <b>включено</b>: через полминуты после изменений всё сохраняется в твой закрытый репозиторий
+          <a href="https://github.com/${DATA_REPO}" target="_blank" rel="noopener">hebrew-data</a> на GitHub.
+          ${t ? `Последняя копия: ${fmtDate(+t)}.` : ""}</p>
+        <div class="inline">
+          <button class="primary" data-act="save">Сохранить сейчас</button>
+          <button data-act="restore">Восстановить из GitHub</button>
+          <button class="ghost danger" data-act="off">Отключить</button>
+        </div>` : `
+        <p>Подключи GitHub — и копия будет сохраняться сама после каждого изменения в закрытый репозиторий
+          <a href="https://github.com/${DATA_REPO}" target="_blank" rel="noopener">hebrew-data</a> (его видишь только ты).
+          Оттуда же можно восстановить всё на другом устройстве.</p>
+        <ol class="steps">
+          <li>Открой <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">создание токена на GitHub</a>.</li>
+          <li><b>Token name</b>: «hebrew app», <b>Expiration</b>: подольше (например, 1 год).</li>
+          <li><b>Repository access</b> → «Only select repositories» → выбери <b>hebrew-data</b>.</li>
+          <li><b>Permissions</b> → Repository permissions → <b>Contents</b>: «Read and write».</li>
+          <li>Нажми <b>Generate token</b>, скопируй его и вставь сюда:</li>
+        </ol>
+        <div class="inline"><input type="password" id="tokIn" placeholder="github_pat_…" autocomplete="off" style="flex:1 1 240px;width:auto"><button class="primary" data-act="connect">Подключить</button></div>
+        <p class="hint" style="margin-top:6px">Токен хранится только в этом браузере и даёт доступ лишь к репозиторию hebrew-data.</p>`}
+      <hr>
+      <p class="hint">Или файлом:</p>
+      <div class="inline">
+        <button data-act="file">Сохранить файлом</button>
+        <label class="file-btn">Восстановить из файла<input type="file" id="importInput" accept=".json" hidden></label>
+      </div>
+    </div>`;
+    document.body.appendChild(d);
+    const close = () => d.remove();
+    d.addEventListener("click", async (e) => {
+      if (e.target === d || e.target.closest("[data-close]")) return close();
+      const b = e.target.closest("[data-act]"); if (!b) return;
+      const act = b.dataset.act;
+      try {
+        if (act === "connect") {
+          const tok = d.querySelector("#tokIn").value.trim(); if (!tok) return toast("Вставь токен");
+          const r = await fetch(`https://api.github.com/repos/${DATA_REPO}`, { headers: { Authorization: `Bearer ${tok}`, Accept: "application/vnd.github+json" } });
+          if (!r.ok) return toast(r.status === 401 ? "Токен не подошёл — проверь, что скопирован целиком" : `Нет доступа к hebrew-data (GitHub ${r.status}) — проверь шаг 3`);
+          localStorage.setItem("ghToken", tok); close();
+          toast("GitHub подключён, сохраняю копию…"); await cloudSave(); toast("Копия сохранена в GitHub ✓");
+        }
+        if (act === "save") { close(); await cloudSave(); toast("Копия сохранена в GitHub ✓"); }
+        if (act === "restore") {
+          if (!(await ask("Загрузить копию из GitHub? Данные в этом браузере заменятся данными из копии.", "Восстановить"))) return;
+          close(); await cloudRestore(); toast("Восстановлено из GitHub");
+        }
+        if (act === "off") { localStorage.removeItem("ghToken"); clearTimeout(syncTimer); setSync(); close(); toast("Автосохранение в GitHub отключено"); }
+        if (act === "file") { const msg = await fileSave(e.shiftKey); localStorage.setItem("lastBackup", Date.now()); toast(msg); }
+      } catch (err) { if (err.name !== "AbortError") toast("Не получилось: " + err.message); }
+    });
+    d.querySelector("#importInput").addEventListener("change", async (e) => {
+      const f = e.target.files[0]; if (!f) return;
+      try { await restoreFrom(JSON.parse(await f.text())); close(); toast("Восстановлено"); } catch (err) { toast("Не получилось: " + err.message); }
+    });
+  }
+  $("#backupBtn").addEventListener("click", openBackup);
 
   // ---------- старт ----------
   openDB().then((d) => { db = d; return loadAll(); }).then(migrateLessons).then(() => { refreshUserWords(); route(); }).catch((e) => { app.innerHTML = `<p>Ошибка хранилища: ${esc(e.message)}</p>`; });

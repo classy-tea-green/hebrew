@@ -186,7 +186,7 @@ a.btn.primary { background: var(--accent); color: #fff; border-color: var(--acce
 .modal-box { background: var(--card); border-radius: 6px; padding: 18px 20px; max-width: 360px; width: calc(100% - 32px); box-shadow: 0 10px 30px rgba(0,0,0,.2); }
 .modal-box p { margin: 0 0 14px; }
 button.danger-bg { background: var(--warn); border-color: var(--warn); }
-.sandbox #exportBtn { display: none; }
+.sandbox #backupBtn { display: none; }
 
 /* ---------- подсказки при выделении ---------- */
 .ex-text { user-select: text; }
@@ -273,3 +273,12 @@ h2, h3 { font-weight: 600; color: var(--accent-deep); }
 
 mark.mine-hl { background: var(--accent-soft); color: inherit; border-radius: 2px; padding: 0 1px; }
 .he-inline { font-family: var(--he-font); }
+
+/* ---------- окно резервной копии ---------- */
+.modal-box.wide { max-width: 520px; position: relative; max-height: 90vh; overflow: auto; }
+.modal-box h3 { margin: 0 0 10px; }
+.modal-box hr { border: 0; border-top: 1px solid var(--line); margin: 16px 0 10px; }
+.steps { padding-left: 20px; margin: 8px 0 12px; font-size: 15px; }
+.steps li { margin: 4px 0; }
+.sync-state { font-size: 12px; opacity: .85; }
+.sync-state.error { color: #ffb4a0; }

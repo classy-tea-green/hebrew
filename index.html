@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Rubik:wght@400;500;600&display=swap">
-  <link rel="stylesheet" href="styles.css?v=20261211192343">
+  <link rel="stylesheet" href="styles.css?v=20261211192738">
 </head>
 <body>
   <header class="top">
@@ -27,17 +27,14 @@
           <option value="0.55">очень медленно</option>
         </select>
       </label>
-      <button class="ghost" id="exportBtn" title="Сохранить всё (записи, ссылки, тексты) в файл">Резервная копия</button>
-      <label class="ghost file-btn" title="Загрузить из резервной копии">Восстановить
-        <input type="file" id="importInput" accept=".json" hidden>
-      </label>
+      <button class="ghost" id="backupBtn" title="Резервная копия: GitHub или файл">☁ Копия <span id="syncState" class="sync-state"></span></button>
     </div>
   </header>
   <main id="app"></main>
   <div id="toast" class="toast" hidden></div>
 
-  <script src="data.js?v=20261211192343"></script>
-  <script src="hints.js?v=20261211192343"></script>
-  <script src="app.js?v=20261211192343"></script>
+  <script src="data.js?v=20261211192738"></script>
+  <script src="hints.js?v=20261211192738"></script>
+  <script src="app.js?v=20261211192738"></script>
 </body>
 </html>
