@@ -122,6 +122,24 @@
     l.words = [...l.words.filter((w) => !w.mine), ...added].sort((a, b) => wDate(b) - wDate(a));
     WORDS.push(...added);
   }
+  // одинаковая ссылка/материал у 2+ однокоренных слов → переносим в общий для корня (один раз, при загрузке)
+  async function mergeRootDuplicates() {
+    const groups = {};
+    for (const w of WORDS) { const r = rootOf(w); if (r) (groups[r] ||= []).push(w.key); }
+    for (const [r, keys] of Object.entries(groups)) {
+      if (keys.length < 2) continue;
+      for (const [field, sig] of [["links", (x) => x.url], ["materials", (x) => (x.title || "") + "\n" + x.text]]) {
+        const seen = {};
+        for (const k of keys) for (const x of get(k)[field]) (seen[sig(x)] ||= []).push(k);
+        const dup = Object.entries(seen).filter(([, ks]) => new Set(ks).size >= 2);
+        for (const [sg, ks] of dup) {
+          const item = get(ks[0])[field].find((x) => sig(x) === sg);
+          await update(rootKey(r), (v) => { if (!v[field].some((x) => sig(x) === sg)) v[field] = [item, ...v[field]]; });
+          for (const k of new Set(ks)) await update(k, (v) => (v[field] = v[field].filter((x) => sig(x) !== sg)));
+        }
+      }
+    }
+  }
   // уроки «Streetwise…» и «Разное» слились в «Мои слова»: переносим материалы/ссылки/записи уроков
   async function migrateLessons() {
     for (const old of ["l:streetwise-charge", "l:mine"]) {
@@ -1220,5 +1238,5 @@
   $("#backupBtn").addEventListener("click", openBackup);
 
   // ---------- старт ----------
-  openDB().then((d) => { db = d; return loadAll(); }).then(migrateLessons).then(() => { refreshUserWords(); route(); }).catch((e) => { app.innerHTML = `<p>Ошибка хранилища: ${esc(e.message)}</p>`; });
+  openDB().then((d) => { db = d; return loadAll(); }).then(migrateLessons).then(() => { refreshUserWords(); return mergeRootDuplicates(); }).then(route).catch((e) => { app.innerHTML = `<p>Ошибка хранилища: ${esc(e.message)}</p>`; });
 })();
