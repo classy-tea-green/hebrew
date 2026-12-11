@@ -157,7 +157,8 @@
     for (const w of list) {
       let nw = w, mv = null;
       for (const id of Object.keys(HINTS)) {
-        const h = glossaryFor(id), e = h._map.get(norm(w.ru || "")); if (!e) continue;
+        const h = glossaryFor(id); if (h.lang === "he") continue;
+        const e = h._map.get(norm(w.ru || "")); if (!e) continue;
         const tw = tokHe(w.he), te = tokHe(e.he);
         if (!tw.length || !tw.every((t) => te.includes(t))) continue;
         const L = lemmaOf(h, e);
@@ -555,10 +556,12 @@
               ${ex.own ? `<button class="icon danger" id="exDel" title="Удалить задание">✕</button>` : ""}
             </div>
           </div>
-          <p class="hint hint-tip">💡 Не знаешь слово? Выдели его (или целую фразу) — появится подсказка на иврите с произношением.</p>
+          <p class="hint hint-tip">💡 ${isHebrew(ex.text) ? "Не знаешь слово? Выдели его — появится перевод, и слово можно сразу добавить в словарь. Слова из словаря подсвечены." : "Не знаешь слово? Выдели его (или целую фразу) — появится подсказка на иврите с произношением."}</p>
           ${HINTS[ex.id]
-            ? `<div class="material-body ex-text" data-ex="${esc(ex.id)}">${HINTS[ex.id].sentences.map((par) => par.map((sn) => `<span class="sent" data-s="${esc(sn[0])}">${markMine(sn[0])}</span>`).join(" ")).join("\n\n")}</div>`
-            : `<div class="material-body ex-text ${isHebrew(ex.text) ? "rtl" : ""}" data-ex="${esc(ex.id)}">${highlight(ex.text, hlForms)}</div>`}
+            ? `<div class="material-body ex-text ${HINTS[ex.id].lang === "he" ? "rtl" : ""}" data-ex="${esc(ex.id)}">${HINTS[ex.id].sentences.map((par) => par.map((sn) => { const t = HINTS[ex.id].lang === "he" ? sn[1] : sn[0]; return `<span class="sent" data-s="${esc(t)}">${markText(t)}</span>`; }).join(" ")).join("\n\n")}</div>`
+            : isHebrew(ex.text)
+            ? `<div class="material-body ex-text rtl" data-ex="${esc(ex.id)}">${ex.text.split(/\n\s*\n/).map((par) => par.split(/(?<=[.!?…])\s+/).filter(Boolean).map((t) => `<span class="sent" data-s="${esc(t)}">${markText(t)}</span>`).join(" ")).join("\n\n")}</div>`
+            : `<div class="material-body ex-text" data-ex="${esc(ex.id)}">${highlight(ex.text, hlForms)}</div>`}
           ${ex.answer ? `
           <details class="item answer">
             <summary class="item-head" style="cursor:pointer"><strong>Ответ для самопроверки — открой после своего перевода</strong>
@@ -900,24 +903,44 @@
     }
     return out + esc(text.slice(last));
   }
+  // текст на иврите: подсвечиваем слова, которые есть в словаре (формы слов и формы из текстов)
+  function markHe(text) {
+    const fs = [...new Set(WORDS.flatMap((w) => [...w.forms, ...(w.textForms || [])]).map(bareHe0).filter((f) => f.length > 1 && !f.endsWith("...") && !/\s/.test(f) && isHebrew(f)))];
+    let out = "", last = 0;
+    for (const m of text.matchAll(/[\u0590-\u05FF"'״׳]+/g)) {
+      const t = bareHe0(m[0]).replace(/^["'״׳]+|["'״׳]+$/g, "");
+      if (fs.some((f) => t === f || (t.length > f.length && t.endsWith(f) && /^[והבמשכ]{1,3}$/.test(t.slice(0, t.length - f.length))))) {
+        out += esc(text.slice(last, m.index)) + `<mark class="mine-hl" title="Есть в словаре">${esc(m[0])}</mark>`; last = m.index + m[0].length;
+      }
+    }
+    return out + esc(text.slice(last));
+  }
+  const markText = (t) => (isHebrew(t) ? markHe(t) : markMine(t));
   function refreshMineMarks() {
-    document.querySelectorAll(".ex-text .sent").forEach((el) => (el.innerHTML = markMine(el.dataset.s)));
+    document.querySelectorAll(".ex-text .sent").forEach((el) => (el.innerHTML = markText(el.dataset.s)));
   }
 
   // ---------- подсказки при выделении ----------
   const HINTS = window.HINTS || {};
-  const norm = (t) => t.toLowerCase().replace(/ё/g, "е").replace(/[«»"“”„.,:;!?()—–]/g, " ").replace(/\s+/g, " ").trim();
+  const norm = (t) => t.toLowerCase().replace(/ё/g, "е").replace(/\u05BE/g, " ").replace(/[\u0591-\u05C7]/g, "").replace(/[«»"“”„.,:;!?()—–]/g, " ").replace(/\s+/g, " ").trim();
   const glossaryFor = (exId) => {
     const h = HINTS[exId]; if (!h) return null;
     if (!h._map) {
       h._map = new Map();
-      for (const [keys, he, tr, note] of h.glossary) for (const k of keys.split("|")) h._map.set(norm(k), { ru: k, he, tr, note });
-      h._sent = new Map(h.sentences.flat().map(([ru, he, tr]) => [norm(ru), { ru, he, tr }]));
+      if (h.lang === "he") {
+        // текст на иврите: ключи — формы на иврите из текста; [формы, иврит для словаря, произношение, пояснение, перевод]
+        for (const [keys, he, tr, note, ru] of h.glossary) for (const k of keys.split("|")) h._map.set(norm(k), { src: k, ru, he, tr, note });
+        h._sent = new Map(h.sentences.flat().map(([ru, he, tr]) => [norm(he), { ru, he, tr }]));
+      } else {
+        for (const [keys, he, tr, note] of h.glossary) for (const k of keys.split("|")) h._map.set(norm(k), { ru: k, he, tr, note });
+        h._sent = new Map(h.sentences.flat().map(([ru, he, tr]) => [norm(ru), { ru, he, tr }]));
+      }
     }
     return h;
   };
   // начальная форма для словаря: шее → шея, стали → стать – они стали
   function lemmaOf(h, e) {
+    if (e.src) return { ...e, textForms: [e.src] };
     const l = h && h.lemmas && h.lemmas[e.ru];
     return { ...e, ...(l ? { ru: l[0], he: l[1] || e.he, tr: l[2] || e.tr } : {}), textForms: [e.ru] };
   }
@@ -931,6 +954,15 @@
     const sn = h._sent.get(norm(sentRu));
     return sn ? { ru: sn.ru.replace(/[А-ЯЁ]{2,}/g, (m) => m.toLowerCase()), he: sn.he, tr: sn.tr } : null;
   }
+  // то же для текста на иврите: фраза из подсказок с этим словом, иначе всё предложение
+  function contextForHe(h, sn, src) {
+    if (!h || !sn) return null;
+    const ns = " " + norm(sn.he) + " ", nk = norm(src);
+    const ph = h.glossary.flatMap(([keys, he, tr, , ru]) => keys.split("|").map((k) => ({ k, ru, he, tr })))
+      .filter((p) => /\s/.test(p.k) && !/[–—]/.test(p.he) && norm(p.k) !== nk && ns.includes(" " + norm(p.k) + " ") && (" " + norm(p.k) + " ").includes(" " + nk + " "));
+    if (ph.length) { const p = ph.sort((a, b) => a.k.length - b.k.length)[0]; return { ru: p.ru, he: p.he, tr: p.tr }; }
+    return { ru: sn.ru, he: sn.he, tr: sn.tr };
+  }
   // разбить выделение на известные фразы/слова (сначала самые длинные)
   function lookup(h, text) {
     const words = norm(text).split(" ").filter(Boolean), out = [];
@@ -940,6 +972,11 @@
         const e = h._map.get(words.slice(i, i + n).join(" "));
         if (e) { hit = e; len = n; }
       }
+      // иврит: слово с приставкой (והבלמשכ) — ищем без неё
+      if (!hit && h.lang === "he") for (let p = 1; p <= 3 && !hit; p++) {
+        const w = words[i];
+        if (w.length - p >= 2 && /^[והבלמשכ]+$/.test(w.slice(0, p)) && h._map.get(w.slice(p))) { hit = h._map.get(w.slice(p)); len = 1; }
+      }
       if (hit) { out.push(hit); i += len; } else { out.push({ ru: words[i], missing: true }); i++; }
     }
     return out;
@@ -947,11 +984,11 @@
   const pop = document.createElement("div");
   pop.className = "hint-pop"; pop.hidden = true; document.body.appendChild(pop);
   const hideHint = () => (pop.hidden = true);
-  const gtLink = (t) => `https://translate.google.com/?sl=ru&tl=iw&text=${encodeURIComponent(t)}`;
-  let popEntries = [], popSource = "", popPhrase = null, popH = null, popSent = null;
+  const gtLink = (t) => isHebrew(t) ? `https://translate.google.com/?sl=iw&tl=ru&text=${encodeURIComponent(t)}` : `https://translate.google.com/?sl=ru&tl=iw&text=${encodeURIComponent(t)}`;
+  let popEntries = [], popSource = "", popPhrase = null, popH = null, popSent = null, popSentHe = null;
   const hasExample = (ctx) => ctx && exList().some((y) => bareHe0(y.he) === bareHe0(ctx.he));
   const addBtn = (e) => {
-    const L = lemmaOf(popH, e), ctx = contextFor(popH, popSent?.ru, e.ru);
+    const L = lemmaOf(popH, e), ctx = e.src ? contextForHe(popH, popSent, e.src) : contextFor(popH, popSent?.ru, e.ru);
     const dw = dictWord(L) || dictWord(e) || WORDS.find((w) => w.mine && w.he === L.he && w.ru === L.ru);
     const i = popEntries.push({ e, L, ctx, dw }) - 1;
     const exBtn = ctx && !hasExample(ctx) ? ` <button class="hp-add" data-addex="${i}" title="${esc(ctx.ru)} — ${esc(ctx.he)}">+ пример</button>` : "";
@@ -962,7 +999,17 @@
   };
   const lemmaLine = (e) => { const L = lemmaOf(popH, e); return L.ru !== e.ru ? `<div class="hp-lemma">в словарь: <b>${esc(L.ru)}</b> · <span class="he">${esc(L.he)}</span></div>` : ""; };
   const hintRow = (e) => e.missing
-    ? `<div class="hp-row hp-miss"><span>${esc(e.ru)}</span> <span class="item-meta">— нет в подсказках</span></div>`
+    ? (isHebrew(e.ru)
+      ? `<div class="hp-row hp-miss"><span class="he">${esc(e.ru)}</span> <span class="item-meta">— нет в подсказках</span> ${manualBtn(e.ru)}</div>`
+      : `<div class="hp-row hp-miss"><span>${esc(e.ru)}</span> <span class="item-meta">— нет в подсказках</span></div>`)
+    : e.src ? `<div class="hp-row">
+        <div class="hp-he"><span class="he">${esc(e.src)}</span> <button class="icon" data-hsay="${esc(e.src)}" title="Послушать">🔊</button></div>
+        <div class="hp-ru">${esc(e.ru)}</div>
+        ${bareHe0(e.he) !== bareHe0(e.src) ? `<div class="hp-lemma">в словарь: <span class="he">${esc(e.he)}</span></div>` : ""}
+        <div class="hp-tr">${esc(e.tr)}</div>
+        ${e.note ? `<div class="hp-note">${bidi(e.note)}</div>` : ""}
+        <div class="hp-actions">${addBtn(e)} ${fixLink({ ru: e.ru, he: e.he, tr: e.tr }, popSource, "fix-link hp-fix")}</div>
+      </div>`
     : `<div class="hp-row">
         <div class="hp-ru">${esc(e.ru)}</div>
         <div class="hp-he"><span class="he">${esc(e.he)}</span> <button class="icon" data-hsay="${esc(e.he)}" title="Послушать">🔊</button></div>
@@ -975,9 +1022,38 @@
   const sentRow = (sn) => `
       <div class="hp-row hp-sent">
         <div class="hp-he"><span class="he">${esc(sn.he)}</span> <button class="icon" data-hsay="${esc(sn.he)}" title="Послушать">🔊</button></div>
+        ${popH?.lang === "he" ? `<div class="hp-ru">${esc(sn.ru)}</div>` : ""}
         <div class="hp-tr">${esc(sn.tr)}</div>
         <div class="hp-actions">${exAddBtn({ ru: sn.ru.replace(/[А-ЯЁ]{2,}/g, (m) => m.toLowerCase()), he: sn.he, tr: sn.tr })} ${fixLink({ ru: sn.ru, he: sn.he, tr: sn.tr }, popSource, "fix-link hp-fix")}</div>
       </div>`;
+  // слово на иврите без подсказки — добавить вручную (перевод пишешь сама), с примером из предложения
+  const textFormWord = (t) => WORDS.find((w) => (w.textForms || []).some((f) => bareHe0(f) === bareHe0(t))) || dictWord({ he: t, ru: "" })
+    || (!/\s/.test(t.trim()) && WORDS.find((w) => [...w.forms, ...(w.textForms || [])].some((f) => isHebrew(f) && heHasForm(t, f)))) || null;
+  const manualBtn = (he) => {
+    const dw = textFormWord(he);
+    if (dw) return `<a class="hp-added" href="#/w/${encodeURIComponent(dw.key)}">✓ в словаре: ${esc(dw.ru)} →</a>`;
+    const i = popEntries.push({ manual: he }) - 1;
+    return `<button class="hp-add" data-manual="${i}">+ в словарь</button><div class="hp-manual-box" data-box="${i}" hidden></div>`;
+  };
+  const manualFormHtml = (he, sentHe) => `
+    <div class="hp-note">Глагол запиши как «инфинитив – форма из текста», существительное — в начальной форме.</div>
+    ${addFormHtml({ he })}
+    ${sentHe && bareHe0(sentHe) !== bareHe0(he) ? `<div class="hp-note">Пример из текста — заполни перевод, чтобы сохранить его:</div>
+      <div class="stack man-ex"><input type="text" class="he-input mx-he" dir="rtl" value="${esc(sentHe)}"><input type="text" class="mx-ru" placeholder="Перевод примера (необязательно)"></div>` : ""}`;
+  function bindManualForm(box, he) {
+    box.querySelector(".af-save").addEventListener("click", async (ev) => {
+      ev.stopImmediatePropagation();
+      const v = (c) => (box.querySelector(c)?.value || "").trim();
+      const e = { he: v(".af-he"), ru: v(".af-ru"), tr: v(".af-tr"), note: v(".af-note"), root: v(".af-root"), textForms: [he] };
+      if (!e.he || !e.ru) return toast("Нужны иврит и перевод");
+      if (inDict(e)) return toast("Это уже есть в словаре");
+      await addUserWord(e, popSource);
+      const xr = v(".mx-ru"), xh = v(".mx-he");
+      if (xr && xh) await addExample({ ru: xr, he: xh, source: popSource }, [mineKey(e)]);
+      box.innerHTML = `<span class="hp-added">✓ добавлено: ${esc(e.ru)}${xr ? " + пример" : ""}</span>`;
+      toast("Добавлено в словарь"); refreshMineMarks();
+    }, true);
+  }
   function showHint(sel) {
     const box = sel.anchorNode && (sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentElement).closest(".ex-text");
     const text = sel.toString().trim();
@@ -988,7 +1064,14 @@
     const sent = h && sentEl ? h._sent.get(norm(sentEl.dataset.s)) : null;
     popSent = sent;
     let html;
-    if (!h) {
+    popSentHe = sentEl && isHebrew(sentEl.dataset.s) ? sentEl.dataset.s : null;
+    if (!h && isHebrew(text)) {
+      html = `<div class="hp-row">
+        <div class="hp-he"><span class="he">${esc(text)}</span> <button class="icon" data-hsay="${esc(text)}" title="Послушать">🔊</button></div>
+        <div class="item-meta">Подсказок к этому тексту пока нет — перевод можно посмотреть в Google или попросить Claude добавить подсказки.</div>
+        <a class="hp-link" href="${gtLink(text)}" target="_blank" rel="noopener">Google Переводчик →</a>
+        <div class="hp-actions">${manualBtn(text)}</div></div>`;
+    } else if (!h) {
       html = `<div class="hp-row"><div class="hp-ru">${esc(text)}</div><div class="item-meta">Для этого текста подсказок пока нет — пришли его Claude, и он добавит.</div>
         <a href="${gtLink(text)}" target="_blank" rel="noopener">Открыть в Google Переводчике →</a></div>`;
     } else {
@@ -1002,7 +1085,9 @@
         // несколько слов — можно добавить всю фразу целиком (с проверкой)
         if (parts.length > 1) {
           const known = parts.filter((p) => !p.missing);
-          popPhrase = { ru: text.replace(/\s+/g, " ").replace(/[А-ЯЁ]{2,}/g, (m) => m.toLowerCase()), he: known.map((p) => p.he).join(" "), tr: known.map((p) => p.tr).join(" ") };
+          popPhrase = h.lang === "he"
+            ? { he: text.replace(/\s+/g, " "), ru: known.map((p) => p.ru).join(" "), tr: known.map((p) => p.tr).join(" ") }
+            : { ru: text.replace(/\s+/g, " ").replace(/[А-ЯЁ]{2,}/g, (m) => m.toLowerCase()), he: known.map((p) => p.he).join(" "), tr: known.map((p) => p.tr).join(" ") };
           html += `<button class="hp-phrase">+ фраза как пример</button><div class="hp-phrase-box" hidden></div>`;
         }
         if (parts.some((p) => p.missing)) html += `<a class="hp-link" href="${gtLink(text)}" target="_blank" rel="noopener">Google Переводчик →</a>`;
@@ -1038,6 +1123,12 @@
       addExample({ ...ctx, source: popSource }, dw ? [dw.key] : []).then(() => { addex.outerHTML = `<span class="hp-added">✓ пример</span>`; toast(`Пример «${ctx.ru}» добавлен`); });
       return;
     }
+    const man = e.target.closest("[data-manual]");
+    if (man) {
+      const he = popEntries[+man.dataset.manual].manual, box = pop.querySelector(`[data-box="${man.dataset.manual}"]`);
+      man.remove(); box.hidden = false; box.innerHTML = manualFormHtml(he, popSentHe); bindManualForm(box, he);
+      return;
+    }
     const exs = e.target.closest("[data-exsent]");
     if (exs) {
       const { ex } = popEntries[+exs.dataset.exsent];
@@ -1050,7 +1141,7 @@
     if (ph) {
       ph.remove();
       const box = pop.querySelector(".hp-phrase-box"); box.hidden = false;
-      box.innerHTML = exFormHtml(popPhrase, "Иврит собран из отдельных слов — проверь порядок и окончания (на иврите прилагательное идёт после существительного).");
+      box.innerHTML = exFormHtml(popPhrase, popH?.lang === "he" ? "Перевод собран из отдельных слов — поправь его." : "Иврит собран из отдельных слов — проверь порядок и окончания (на иврите прилагательное идёт после существительного).");
       bindExForm(box.querySelector(".ex-form"), [], popSource, (ws) => { box.innerHTML = `<span class="hp-added">✓ пример добавлен к: ${esc(ws.map((w) => w.ru).join(", "))}</span>`; });
       return;
     }
@@ -1090,7 +1181,7 @@
             <select id="exLesson"><option value="">— к какому уроку слов —</option>${LESSONS.map((l) => `<option value="${esc(l.id)}">${esc(l.title)}</option>`).join("")}</select>
           </div>
           <input type="text" id="exKind" placeholder="Что сделать (например: Устный перевод на иврит)">
-          <textarea id="exText" dir="auto" placeholder="Текст задания…" style="min-height:140px"></textarea>
+          <textarea id="exText" dir="auto" placeholder="Текст задания — или текст на иврите для чтения…" style="min-height:140px"></textarea>
           <textarea id="exAnswer" dir="auto" placeholder="Ответ / эталон для самопроверки (необязательно)"></textarea>
           <div><button class="primary" id="exAdd">Сохранить задание</button></div>
         </div>
