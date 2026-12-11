@@ -543,7 +543,11 @@
       if (!(await ask("Удалить задание вместе с записями к нему?"))) return;
       await del(key); location.hash = "#/practice";
     });
-    if (ex) $("#exDone").addEventListener("click", async (e) => { const v = await update(key, (v) => (v.learned = !v.learned)); e.currentTarget.classList.toggle("on", v.learned); });
+    if (ex) $("#exDone").addEventListener("click", async (e) => {
+      const btn = e.currentTarget; // после await currentTarget уже пустой — запоминаем кнопку заранее
+      const v = await update(key, (v) => (v.learned = !v.learned));
+      btn.classList.toggle("on", v.learned); toast(v.learned ? "Задание сделано ✓" : "Отметка снята");
+    });
     if (word) {
       const refresh = () => { $("#wordToggles").innerHTML = toggles(key, true); bindToggles($("#wordToggles"), refresh); };
       bindToggles($("#wordToggles"), refresh);
