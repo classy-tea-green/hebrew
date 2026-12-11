@@ -282,3 +282,9 @@ mark.mine-hl { background: var(--accent-soft); color: inherit; border-radius: 2p
 .steps li { margin: 4px 0; }
 .sync-state { font-size: 12px; opacity: .85; }
 .sync-state.error { color: #ffb4a0; }
+
+/* ---------- однокоренные ---------- */
+.sibs { margin-top: 10px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.form-chip.sib { font-size: 18px; padding: 2px 10px; text-decoration: none; color: inherit; }
+.root-tag { background: var(--terra-soft); color: var(--warn); }
+.root-check { margin: 2px 0; }

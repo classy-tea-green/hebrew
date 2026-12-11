@@ -89,6 +89,14 @@
     scheduleSync();
     tx.oncomplete = res; tx.onerror = () => rej(tx.error);
   });
+  // ---------- корни: у однокоренных слов общие материалы и ссылки (хранятся под ключом r:<корень>) ----------
+  // разделитель букв корня — дефис или точка без пробела (ש-ח-ה, ש.ח.ה); «ש-ח-ה. שוחה» → ש-ח-ה
+  const ROOT_RE = /[Кк]орень\s+([\u05D0-\u05EA](?:(?:\s*[-–]\s*|\.)[\u05D0-\u05EA]){1,3})/;
+  const normRoot = (r) => (r || "").replace(/[\u0591-\u05C7]/g, "").replace(/\s*[-–.]\s*/g, "-").trim();
+  const rootOf = (w) => normRoot(w.root || (ROOT_RE.exec(w.note || "") || [])[1]);
+  const rootKey = (r) => `r:${r}`;
+  const sameRoot = (w) => { const r = rootOf(w); return r ? WORDS.filter((x) => x !== w && rootOf(x) === r) : []; };
+
   // ---------- свои слова (добавленные из подсказок) ----------
   const USER_KEY = "userwords", MINE = "mine", LOOSE = "misc"; // LOOSE — урок «Мои слова»
   const userList = () => cache.get(USER_KEY)?.list || [];
@@ -127,7 +135,7 @@
   }
   async function addUserWord(e, source) {
     if (inDict(e)) return;
-    await update(USER_KEY, (v) => { v.list = [{ he: e.he, ru: e.ru, tr: e.tr || "", note: e.note || "", source: source || "", date: Date.now() }, ...(v.list || [])]; });
+    await update(USER_KEY, (v) => { v.list = [{ he: e.he, ru: e.ru, tr: e.tr || "", note: e.note || "", root: rootOf(e), source: source || "", date: Date.now() }, ...(v.list || [])]; });
     refreshUserWords();
   }
   async function removeUserWord(key) {
@@ -266,13 +274,14 @@
       <input type="text" class="af-ru" placeholder="Перевод" value="${esc(pre.ru || "")}">
       <input type="text" class="af-tr" placeholder="Произношение (русскими буквами)" value="${esc(pre.tr || "")}">
       <input type="text" class="af-note" placeholder="Заметка (необязательно)" value="${esc(pre.note || "")}">
+      <input type="text" class="he-input af-root" dir="rtl" placeholder="Корень, например ק-ל-ט (необязательно)" value="${esc(rootOf(pre))}">
       <div><button class="primary af-save">Добавить в «Мои слова»</button></div>
     </div>`;
   }
   function bindAddForm(form, source, done) {
     form.querySelector(".af-save").addEventListener("click", async () => {
       const v = (c) => form.querySelector(c).value.trim();
-      const e = { he: v(".af-he"), ru: v(".af-ru"), tr: v(".af-tr"), note: v(".af-note") };
+      const e = { he: v(".af-he"), ru: v(".af-ru"), tr: v(".af-tr"), note: v(".af-note"), root: v(".af-root") };
       if (!e.he || !e.ru) return toast("Нужны иврит и перевод");
       if (inDict(e)) return toast("Это уже есть в словаре");
       await addUserWord(e, source); toast("Добавлено в словарь"); done && done();
@@ -407,9 +416,11 @@
     if (!ex && !lesson) { location.hash = "#/"; return; }
     const s = get(key);
     const inherited = word ? get(lessonKey(lesson.id)) : blank();
+    const root = word ? rootOf(word) : "", rKey = root ? rootKey(root) : null, rs = rKey ? get(rKey) : blank();
+    const sibs = word ? sameRoot(word) : [];
 
     // слова для подсветки в текстах
-    const hlForms = (word ? [word] : lesson ? lesson.words : []).flatMap((w) => w.forms);
+    const hlForms = (word ? [word, ...sibs] : lesson ? lesson.words : []).flatMap((w) => w.forms);
     const pracLinks = !ex && lesson && exercisesFor(lesson.id).length ? `
       <div class="section prac-links">
         <h3>📝 Практика с этими словами</h3>
@@ -457,6 +468,8 @@
           ${word.tr ? `<div class="tr">${esc(word.tr)}</div>` : ""}
           ${word.note ? `<div class="note">${bidi(word.note)}</div>` : ""}
           <div class="item-meta" style="margin-top:8px">${word.source ? `Откуда: ${esc(word.source)} · ` : ""}${word.mine ? `<button class="icon danger" id="mineDel">Удалить из словаря</button> · ` : ""}${fixLink(word, lesson.title)}</div>
+          ${root ? `<div class="sibs"><span class="item-meta">Корень <bdi dir="rtl" class="he-inline">${esc(root)}</bdi>${sibs.length ? " · однокоренные:" : " · других слов с этим корнем пока нет"}</span>
+            ${sibs.map((x) => `<a class="form-chip sib" href="#/w/${encodeURIComponent(x.key)}" title="${esc(x.ru)}">${esc(x.forms[0])}</a>`).join("")}</div>` : ""}
           <div class="pager">
             <span>${prev ? `<a href="#/w/${encodeURIComponent(prev.key)}">← <span class="he">${esc(prev.forms[0])}</span></a>` : ""}</span>
             <a href="#/l/${encodeURIComponent(lesson.id)}">${esc(lesson.title)}</a>
@@ -477,8 +490,11 @@
     const seedMaterials = (lesson && !ex ? lesson.materials || [] : []).map((m, i) => ({ ...m, id: "seed" + i, seed: true }));
     const seedLinks = (lesson && !ex ? lesson.links || [] : []).map((m, i) => ({ ...m, id: "seedl" + i, seed: true }));
     // на странице слова: свои + из урока; на странице урока: из data.js + свои
-    const links = [...s.links.map((x) => ({ ...x, own: true })), ...(word ? inherited.links : []), ...seedLinks];
-    const materials = [...s.materials.map((x) => ({ ...x, own: true })), ...(word ? inherited.materials : []), ...seedMaterials];
+    const rootTag = `<span class="from-lesson root-tag">корень <bdi dir="rtl" class="he-inline">${esc(root)}</bdi></span>`;
+    const tagFor = (x) => (x.rootShared ? rootTag : !x.own && !x.seed && word ? tag : "");
+    const links = [...s.links.map((x) => ({ ...x, own: true, _k: key })), ...rs.links.map((x) => ({ ...x, own: true, rootShared: true, _k: rKey })), ...(word ? inherited.links : []), ...seedLinks];
+    const materials = [...s.materials.map((x) => ({ ...x, own: true, _k: key })), ...rs.materials.map((x) => ({ ...x, own: true, rootShared: true, _k: rKey })), ...(word ? inherited.materials : []), ...seedMaterials];
+    const rootBox = (id) => root ? `<label class="check-inline root-check"><input type="checkbox" id="${id}" checked> для всех однокоренных (корень <bdi dir="rtl" class="he-inline">${esc(root)}</bdi>${sibs.length ? `: ${sibs.length + 1} слова` : ""})</label>` : "";
 
     app.innerHTML = `
       ${hero}
@@ -521,9 +537,10 @@
             </div>
           </div>
           <input type="text" id="linkLyric" class="he-input" dir="auto" placeholder="Текст отрывка (необязательно)">
+          ${rootBox("linkRoot")}
           <div><button class="primary" id="linkAdd">Добавить ссылку</button></div>
         </div>
-        <div id="linkList">${links.length ? links.map((l) => renderLink(l, !l.own && !l.seed && word ? tag : "")).join("") : `<div class="empty">Пока нет ссылок.</div>`}</div>
+        <div id="linkList">${links.length ? links.map((l) => renderLink(l, tagFor(l))).join("") : `<div class="empty">Пока нет ссылок.</div>`}</div>
       </div>
 
       <div class="section">
@@ -532,9 +549,10 @@
         <div class="stack">
           <input type="text" id="matTitle" placeholder="Название (например: Рассказ для перевода)">
           <textarea id="matText" dir="auto" placeholder="Вставь текст…"></textarea>
+          ${rootBox("matRoot")}
           <div><button class="primary" id="matAdd">Добавить материал</button></div>
         </div>
-        <div id="matList">${materials.length ? materials.map((m) => renderMaterial(m, hlForms, !m.own && !m.seed && word ? tag : "")).join("") : `<div class="empty">Пока нет материалов.</div>`}</div>
+        <div id="matList">${materials.length ? materials.map((m) => renderMaterial(m, hlForms, tagFor(m))).join("") : `<div class="empty">Пока нет материалов.</div>`}</div>
       </div>
     `;
 
@@ -601,7 +619,7 @@
       let start = parseTime($("#linkStart").value); if (start == null) start = ytStartFromUrl(url);
       const end = parseTime($("#linkEnd").value);
       const link = { id: uid(), url, title: $("#linkTitle").value.trim(), start, end, lyric: $("#linkLyric").value.trim(), date: Date.now() };
-      await update(key, (v) => (v.links = [link, ...v.links]));
+      await update($("#linkRoot")?.checked ? rKey : key, (v) => (v.links = [link, ...v.links]));
       rerender();
     });
     bindLinks(key, links);
@@ -609,13 +627,13 @@
     // материалы
     $("#matAdd").addEventListener("click", async () => {
       const text = $("#matText").value.trim(); if (!text) return toast("Вставь текст");
-      await update(key, (v) => (v.materials = [{ id: uid(), title: $("#matTitle").value.trim(), text, date: Date.now() }, ...v.materials]));
+      await update($("#matRoot")?.checked ? rKey : key, (v) => (v.materials = [{ id: uid(), title: $("#matTitle").value.trim(), text, date: Date.now() }, ...v.materials]));
       rerender();
     });
     app.querySelectorAll("[data-mat-del]").forEach((b) => b.addEventListener("click", async (e) => {
       e.preventDefault();
       if (!(await ask("Удалить материал?"))) return;
-      await update(key, (v) => (v.materials = v.materials.filter((m) => m.id !== b.dataset.matDel))); rerender();
+      await update(b.dataset.k || key, (v) => (v.materials = v.materials.filter((m) => m.id !== b.dataset.matDel))); rerender();
     }));
     app.querySelectorAll("[data-mat-say]").forEach((b) => b.addEventListener("click", (e) => {
       e.preventDefault();
@@ -977,7 +995,7 @@
       <div class="item" data-link="${l.id}">
         <div class="item-head">
           <div><a href="${esc(l.url)}" target="_blank" rel="noopener">${esc(l.title || l.url)}</a> ${tag}<span class="item-meta">${range}</span></div>
-          ${l.own ? `<button class="icon danger" data-link-del="${l.id}" title="Удалить">✕</button>` : ""}
+          ${l.own ? `<button class="icon danger" data-link-del="${l.id}" data-k="${esc(l._k || "")}" title="Удалить${l.rootShared ? " (у всех однокоренных)" : ""}">✕</button>` : ""}
         </div>
         ${l.lyric ? `<div class="item-text" style="margin-top:6px">${esc(l.lyric)} <button class="icon" data-say="${esc(l.lyric)}">🔊</button></div>` : ""}
         ${id && !LOCAL ? `<div class="item-meta">Плеер и сравнение с записью — в локальной версии; здесь ссылка открывается на YouTube.</div>` : ""}
@@ -994,7 +1012,7 @@
   function bindLinks(key, links) {
     app.querySelectorAll("[data-link-del]").forEach((b) => b.addEventListener("click", async () => {
       if (!(await ask("Удалить ссылку?"))) return;
-      await update(key, (v) => (v.links = v.links.filter((x) => x.id !== b.dataset.linkDel)));
+      await update(b.dataset.k || key, (v) => (v.links = v.links.filter((x) => x.id !== b.dataset.linkDel)));
       b.closest(".item").remove();
     }));
     app.querySelectorAll("#linkList [data-say]").forEach((el) => el.addEventListener("click", () => speak(el.dataset.say)));
@@ -1041,7 +1059,7 @@
           <strong>${esc(m.title || "Без названия")} ${tag}</strong>
           <span class="inline">
             ${rtl ? `<button class="icon" data-mat-say="${m.id}" title="Прочитать вслух">🔊</button>` : ""}
-            ${m.own ? `<button class="icon danger" data-mat-del="${m.id}" title="Удалить">✕</button>` : ""}
+            ${m.own ? `<button class="icon danger" data-mat-del="${m.id}" data-k="${esc(m._k || "")}" title="Удалить${m.rootShared ? " (у всех однокоренных)" : ""}">✕</button>` : ""}
           </span>
         </summary>
         <div class="material-body ${rtl ? "rtl" : ""}">${highlight(m.text, forms)}</div>
