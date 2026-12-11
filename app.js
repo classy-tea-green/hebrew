@@ -69,8 +69,11 @@
   const cache = new Map();
   const blank = () => ({ learned: false, recordings: [], sentences: [], links: [], materials: [] });
   const openDB = () => new Promise((res, rej) => {
-    const r = indexedDB.open(DB_NAME, 1);
-    r.onupgradeneeded = () => r.result.createObjectStore(STORE);
+    const r = indexedDB.open(DB_NAME, 2);
+    r.onupgradeneeded = () => {
+      if (!r.result.objectStoreNames.contains(STORE)) r.result.createObjectStore(STORE);
+      if (!r.result.objectStoreNames.contains("meta")) r.result.createObjectStore("meta"); // служебное: файл резервной копии
+    };
     r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
   });
   const loadAll = () => new Promise((res, rej) => {
@@ -1045,15 +1048,41 @@
 
   // ---------- резервная копия ----------
   const blobToDataURL = (b) => new Promise((res) => { const r = new FileReader(); r.onload = () => res(r.result); r.readAsDataURL(b); });
-  $("#exportBtn").addEventListener("click", async () => {
+  // Chrome/Edge: один раз выбираешь файл — дальше кнопка перезаписывает его. Shift+клик — выбрать другой файл.
+  // Safari и др.: скачивается hebrew-backup.json (браузер сам решает, перезаписать или добавить номер).
+  const meta = (mode, fn) => new Promise((res, rej) => {
+    const tx = db.transaction("meta", mode); const req = fn(tx.objectStore("meta"));
+    tx.oncomplete = () => res(req?.result); tx.onerror = () => rej(tx.error);
+  });
+  const BACKUP_NAME = "hebrew-backup.json";
+  const exportBtn = $("#exportBtn");
+  const showLast = () => { const t = localStorage.getItem("lastBackup"); exportBtn.title = (t ? `Последняя копия: ${fmtDate(+t)}. ` : "") + ("showSaveFilePicker" in window ? "Перезаписывает тот же файл. Shift+клик — выбрать другой файл." : "Сохранить всё в файл."); };
+  showLast();
+  async function backupData() {
     const out = {};
-    for (const [k, v] of cache) {
-      out[k] = { ...v, recordings: await Promise.all(v.recordings.map(async (r) => ({ ...r, blob: await blobToDataURL(r.blob) }))) };
+    for (const [k, v] of cache) out[k] = { ...v, recordings: await Promise.all(v.recordings.map(async (r) => ({ ...r, blob: await blobToDataURL(r.blob) }))) };
+    return new Blob([JSON.stringify({ app: "hebrew", version: 1, date: Date.now(), data: out })], { type: "application/json" });
+  }
+  exportBtn.addEventListener("click", async (e) => {
+    try {
+      if ("showSaveFilePicker" in window) {
+        let h = e.shiftKey ? null : await meta("readonly", (st) => st.get("backupFile"));
+        if (h && (await h.queryPermission({ mode: "readwrite" })) !== "granted" && (await h.requestPermission({ mode: "readwrite" })) !== "granted") h = null;
+        if (!h) {
+          h = await window.showSaveFilePicker({ suggestedName: BACKUP_NAME, types: [{ description: "Резервная копия", accept: { "application/json": [".json"] } }] });
+          await meta("readwrite", (st) => st.put(h, "backupFile"));
+        }
+        const w = await h.createWritable(); await w.write(await backupData()); await w.close();
+        toast(`Копия обновлена: ${h.name}`);
+      } else {
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(await backupData()); a.download = BACKUP_NAME; a.click();
+        toast("Копия сохранена в «Загрузки»");
+      }
+      localStorage.setItem("lastBackup", Date.now()); showLast();
+    } catch (err) {
+      if (err.name !== "AbortError") toast("Не получилось сохранить: " + err.message);
     }
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(new Blob([JSON.stringify({ app: "hebrew", version: 1, date: Date.now(), data: out })], { type: "application/json" }));
-    a.download = `hebrew-backup-${new Date().toISOString().slice(0, 10)}.json`;
-    a.click();
   });
   $("#importInput").addEventListener("change", async (e) => {
     const f = e.target.files[0]; if (!f) return;
