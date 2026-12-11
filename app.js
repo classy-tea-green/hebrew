@@ -545,6 +545,8 @@
       <div class="section">
         <h3>🔗 Ссылки: песни, видео, подкасты</h3>
         <p class="hint">Для YouTube можно указать начало и конец отрывка — и сравнить его со своей записью.</p>
+        <div id="linkList">${links.length ? links.map((l) => renderLink(l, tagFor(l))).join("") : `<div class="empty">Пока нет ссылок.</div>`}</div>
+        <div class="add-title">+ Добавить ссылку</div>
         <div class="stack">
           <input type="url" id="linkUrl" placeholder="https://www.youtube.com/watch?v=…  или любая ссылка">
           <div class="grid2">
@@ -558,19 +560,19 @@
           ${rootBox("linkRoot")}
           <div><button class="primary" id="linkAdd">Добавить ссылку</button></div>
         </div>
-        <div id="linkList">${links.length ? links.map((l) => renderLink(l, tagFor(l))).join("") : `<div class="empty">Пока нет ссылок.</div>`}</div>
       </div>
 
       <div class="section">
         <h3>📄 Материалы для практики</h3>
         <p class="hint">Тексты, рассказы, заметки, правила. ${hlForms.length ? `Слова ${word ? "этого слова" : "урока"} подсвечиваются` : "Иврит можно озвучить"} — клик по ним озвучивает.</p>
+        <div id="matList">${materials.length ? materials.map((m) => renderMaterial(m, hlForms, tagFor(m))).join("") : `<div class="empty">Пока нет материалов.</div>`}</div>
+        <div class="add-title">+ Добавить материал</div>
         <div class="stack">
           <input type="text" id="matTitle" placeholder="Название (например: Рассказ для перевода)">
           <textarea id="matText" dir="auto" placeholder="Вставь текст…"></textarea>
           ${rootBox("matRoot")}
           <div><button class="primary" id="matAdd">Добавить материал</button></div>
         </div>
-        <div id="matList">${materials.length ? materials.map((m) => renderMaterial(m, hlForms, tagFor(m))).join("") : `<div class="empty">Пока нет материалов.</div>`}</div>
       </div>
     `;
 

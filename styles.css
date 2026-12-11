@@ -288,3 +288,5 @@ mark.mine-hl { background: var(--accent-soft); color: inherit; border-radius: 2p
 .form-chip.sib { font-size: 18px; padding: 2px 10px; text-decoration: none; color: inherit; }
 .root-tag { background: var(--terra-soft); color: var(--warn); }
 .root-check { margin: 2px 0; }
+
+.add-title { margin: 16px 0 8px; padding-top: 12px; border-top: 1px dashed var(--line); font-size: 14px; font-weight: 500; color: var(--muted); }
