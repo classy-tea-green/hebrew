@@ -271,5 +271,5 @@ h2, h3 { font-weight: 600; color: var(--accent-deep); }
 .seg button.on, button.primary, a.btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
 .cards-entry { background: var(--accent-soft); border-color: #c9dcee; }
 
-mark.mine-hl { background: var(--accent-soft); color: inherit; border-bottom: 2px solid var(--accent); border-radius: 2px; padding: 0 1px; }
+mark.mine-hl { background: #cfe2f3; color: inherit; border-radius: 2px; padding: 0 1px; }
 .he-inline { font-family: var(--he-font); }
