@@ -227,3 +227,6 @@ button.danger-bg { background: var(--warn); border-color: var(--warn); }
 .card-actions .tg-btn { padding: 10px 14px; color: var(--accent); border-color: #cfe2d8; }
 .card-actions .tg-btn span { font-size: 15px; }
 @media (max-width: 640px) { .card-mid { order: 3; width: 100%; } }
+
+.hp-add { margin-top: 6px; font-size: 13px; padding: 4px 10px; color: var(--accent); border-color: #cfe2d8; background: var(--accent-soft); }
+.hp-added { display: inline-block; margin-top: 6px; font-size: 13px; color: var(--accent); }

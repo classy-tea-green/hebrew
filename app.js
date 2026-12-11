@@ -82,6 +82,28 @@
     const tx = db.transaction(STORE, "readwrite"); tx.objectStore(STORE).put(val, key);
     tx.oncomplete = res; tx.onerror = () => rej(tx.error);
   });
+  // ---------- свои слова (добавленные из подсказок) ----------
+  const USER_KEY = "userwords", MINE = "mine";
+  const userList = () => cache.get(USER_KEY)?.list || [];
+  const mineKey = (w) => `w:${MINE}:${w.he}|${w.ru}`;
+  const inDict = (e) => userList().some((w) => w.he === e.he && w.ru === e.ru);
+  function refreshUserWords() {
+    const i = LESSONS.findIndex((l) => l.id === MINE); if (i >= 0) LESSONS.splice(i, 1);
+    for (let j = WORDS.length - 1; j >= 0; j--) if (WORDS[j].lessonId === MINE) WORDS.splice(j, 1);
+    const list = userList(); if (!list.length) return;
+    const l = { id: MINE, title: "Мои слова (добавленные)", date: "9999", materials: [], links: [],
+      words: list.map((w) => ({ ...w, lessonId: MINE, key: mineKey(w), forms: splitForms(w.he) })) };
+    LESSONS.push(l); WORDS.push(...l.words);
+  }
+  async function addUserWord(e, source) {
+    if (inDict(e)) return;
+    await update(USER_KEY, (v) => { v.list = [{ he: e.he, ru: e.ru, tr: e.tr || "", note: e.note || "", source: source || "", date: Date.now() }, ...(v.list || [])]; });
+    refreshUserWords();
+  }
+  async function removeUserWord(key) {
+    await update(USER_KEY, (v) => { v.list = (v.list || []).filter((w) => mineKey(w) !== key); });
+    await del(key); refreshUserWords();
+  }
   const del = (key) => new Promise((res, rej) => {
     cache.delete(key);
     const tx = db.transaction(STORE, "readwrite"); tx.objectStore(STORE).delete(key);
@@ -357,6 +379,7 @@
           <div class="ru">${esc(word.ru)}</div>
           ${word.tr ? `<div class="tr">${esc(word.tr)}</div>` : ""}
           ${word.note ? `<div class="note">${esc(word.note)}</div>` : ""}
+          ${word.lessonId === MINE ? `<div class="item-meta" style="margin-top:8px">${word.source ? `Добавлено из: ${esc(word.source)} · ` : ""}<button class="icon danger" id="mineDel">Удалить из словаря</button></div>` : ""}
           <div class="pager">
             <span>${prev ? `<a href="#/w/${encodeURIComponent(prev.key)}">← <span class="he">${esc(prev.forms[0])}</span></a>` : ""}</span>
             <a href="#/l/${encodeURIComponent(lesson.id)}">${esc(lesson.title)}</a>
@@ -440,6 +463,10 @@
 
     // --- обработчики ---
     app.querySelectorAll("[data-say]").forEach((el) => el.addEventListener("click", (e) => { e.preventDefault(); speak(el.dataset.say); }));
+    if (word && word.lessonId === MINE) $("#mineDel").addEventListener("click", async () => {
+      if (!(await ask("Удалить слово из словаря вместе с записями к нему?"))) return;
+      await removeUserWord(key); location.hash = "#/";
+    });
     if (ex && $("#exDel")) $("#exDel").addEventListener("click", async () => {
       if (!(await ask("Удалить задание вместе с записями к нему?"))) return;
       await del(key); location.hash = "#/practice";
@@ -630,6 +657,10 @@
   pop.className = "hint-pop"; pop.hidden = true; document.body.appendChild(pop);
   const hideHint = () => (pop.hidden = true);
   const gtLink = (t) => `https://translate.google.com/?sl=ru&tl=iw&text=${encodeURIComponent(t)}`;
+  let popEntries = [], popSource = "";
+  const addBtn = (e) => { const i = popEntries.push(e) - 1; return inDict(e)
+    ? `<span class="hp-added">✓ в словаре</span>`
+    : `<button class="hp-add" data-add="${i}" title="Добавить в «Мои слова»">+ в словарь</button>`; };
   const hintRow = (e) => e.missing
     ? `<div class="hp-row hp-miss"><span>${esc(e.ru)}</span> <span class="item-meta">— нет в подсказках</span></div>`
     : `<div class="hp-row">
@@ -637,17 +668,20 @@
         <div class="hp-he"><span class="he">${esc(e.he)}</span> <button class="icon" data-hsay="${esc(e.he)}" title="Послушать">🔊</button></div>
         <div class="hp-tr">${esc(e.tr)}</div>
         ${e.note ? `<div class="hp-note">${esc(e.note)}</div>` : ""}
+        ${addBtn(e)}
       </div>`;
   const sentRow = (sn) => `
       <div class="hp-row hp-sent">
         <div class="hp-he"><span class="he">${esc(sn.he)}</span> <button class="icon" data-hsay="${esc(sn.he)}" title="Послушать">🔊</button></div>
         <div class="hp-tr">${esc(sn.tr)}</div>
+        ${addBtn({ ru: sn.ru.replace(/[А-ЯЁ]{2,}/g, (m) => m.toLowerCase()), he: sn.he, tr: sn.tr, note: "предложение" })}
       </div>`;
   function showHint(sel) {
     const box = sel.anchorNode && (sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentElement).closest(".ex-text");
     const text = sel.toString().trim();
     if (!box || !text || !box.contains(sel.focusNode)) return;
     const h = glossaryFor(box.dataset.ex);
+    popEntries = []; popSource = findExercise(box.dataset.ex)?.title || "";
     const sentEl = (sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentElement).closest(".sent");
     const sent = h && sentEl ? h._sent.get(norm(sentEl.dataset.s)) : null;
     let html;
@@ -677,6 +711,13 @@
   pop.addEventListener("click", (e) => {
     const say = e.target.closest("[data-hsay]"); if (say) return speak(say.dataset.hsay);
     if (e.target.closest(".hp-close")) return hideHint();
+    const add = e.target.closest("[data-add]");
+    if (add) {
+      addUserWord(popEntries[+add.dataset.add], popSource).then(() => {
+        add.outerHTML = `<span class="hp-added">✓ добавлено в «Мои слова»</span>`; toast("Добавлено в словарь");
+      });
+      return;
+    }
     const whole = e.target.closest(".hp-whole");
     if (whole) { whole.remove(); pop.querySelector(".hp-sent-box").hidden = false; }
   });
@@ -914,11 +955,11 @@
         v.recordings = await Promise.all((v.recordings || []).map(async (r) => ({ ...r, blob: await (await fetch(r.blob)).blob() })));
         await put(k, { ...blank(), ...v });
       }
-      toast("Восстановлено"); route();
+      toast("Восстановлено"); refreshUserWords(); route();
     } catch (err) { toast("Не получилось: " + err.message); }
     e.target.value = "";
   });
 
   // ---------- старт ----------
-  openDB().then((d) => { db = d; return loadAll(); }).then(route).catch((e) => { app.innerHTML = `<p>Ошибка хранилища: ${esc(e.message)}</p>`; });
+  openDB().then((d) => { db = d; return loadAll(); }).then(() => { refreshUserWords(); route(); }).catch((e) => { app.innerHTML = `<p>Ошибка хранилища: ${esc(e.message)}</p>`; });
 })();
