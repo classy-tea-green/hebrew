@@ -487,7 +487,6 @@
               <div class="row-he" data-open>${esc(w.he.replace(/\s*[-–]\s*/g, " – "))}</div>
               <div class="row-ru" data-open><span class="ru-text">${esc(w.ru)}</span>${w.tr ? `<small>${esc(w.tr)}</small>` : ""}</div>
               <div class="row-tools">
-                ${examplesFor(w).length ? `<span class="badge" title="примеров">💬 ${examplesFor(w).length}</span>` : ""}
                 ${n ? `<span class="badge" title="записей и предложений">✍︎ ${n}</span>` : ""}
                 <button class="icon say" title="Послушать">🔊</button>
               </div>
