@@ -203,6 +203,30 @@
   }
   window.addEventListener("hashchange", () => { route(); window.scrollTo(0, 0); });
 
+  // ---------- иконки и кнопки «практиковать / выучено» ----------
+  const svg = (body) => `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
+  const ICON = {
+    practice: svg('<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.2" fill="currentColor"/>'),
+    learned: svg('<path d="M20 6 9 17l-5-5"/>'),
+    flip: svg('<path d="M3 12a9 9 0 0 1 15.5-6.2L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-15.5 6.2L3 16"/><path d="M3 21v-5h5"/>'),
+    prev: svg('<path d="M15 18l-6-6 6-6"/>'),
+    next: svg('<path d="M9 18l6-6-6-6"/>'),
+  };
+  function toggles(key, labels = false) {
+    const learned = get(key).learned, prac = inPractice(key);
+    return `<div class="tg" data-key="${esc(key)}">
+      <button class="tg-btn tg-prac ${prac ? "on" : ""}" ${learned ? "disabled" : ""} title="${learned ? "Слово выучено — сначала сними «выучено»" : prac ? "В практике (карточки). Нажми, чтобы убрать" : "Добавить в практику (карточки)"}">${ICON.practice}${labels ? "<span>Практиковать</span>" : ""}</button>
+      <button class="tg-btn tg-learn ${learned ? "on" : ""}" title="${learned ? "Выучено. Нажми, чтобы снять" : "Отметить выученным"}">${ICON.learned}${labels ? "<span>Выучено</span>" : ""}</button>
+    </div>`;
+  }
+  function bindToggles(root, after) {
+    root.querySelectorAll(".tg").forEach((tg) => {
+      const key = tg.dataset.key;
+      tg.querySelector(".tg-prac").addEventListener("click", async (e) => { e.stopPropagation(); await setPractice(key, !inPractice(key)); after(); });
+      tg.querySelector(".tg-learn").addEventListener("click", async (e) => { e.stopPropagation(); await setLearned(key, !get(key).learned); after(); });
+    });
+  }
+
   // ---------- словарь ----------
   const ui = { filter: localStorage.getItem("filter") || "all", q: "", hideRu: localStorage.getItem("hideRu") === "1" };
 
@@ -216,6 +240,7 @@
           ${[["all", "Все"], ["todo", "Практикую"], ["done", "Выучено"]].map(([v, t]) => `<button data-filter="${v}" class="${ui.filter === v ? "on" : ""}">${t}</button>`).join("")}
         </div>
         <a class="badge prac cards-link" href="#/cards">🃏 Практиковать слова</a>
+        <span class="legend"><span class="tg-btn tg-prac on mini">${ICON.practice}</span> практиковать <span class="tg-btn tg-learn on mini">${ICON.learned}</span> выучено</span>
         <label class="check-inline"><input type="checkbox" id="hideRu" ${ui.hideRu ? "checked" : ""}> скрыть перевод (проверь себя)</label>
       </div>`;
     for (const l of lessons) {
@@ -233,7 +258,7 @@
       html += `
         <section class="lesson ${ui.hideRu ? "hide-ru" : ""}">
           <div class="lesson-head">
-            <h2><label class="all-toggle" title="Все слова урока — в практику / убрать"><input type="checkbox" class="practice-all" data-lesson="${esc(l.id)}" ${l.words.every((w) => inPractice(w.key)) ? "checked" : ""}></label><a href="#/l/${encodeURIComponent(l.id)}">${esc(l.title)}</a></h2>
+            <h2><button class="tg-btn tg-prac all-toggle ${l.words.filter((w) => !get(w.key).learned).every((w) => inPractice(w.key)) ? "on" : ""}" data-lesson="${esc(l.id)}" title="Все невыученные слова урока — в практику / убрать">${ICON.practice}</button><a href="#/l/${encodeURIComponent(l.id)}">${esc(l.title)}</a></h2>
             <div class="progress">
               ${exercisesFor(l.id).map((e) => `<a href="#/p/${encodeURIComponent(e.id)}" class="badge prac">📝 ${esc(e.title)}</a>`).join("")}
               ${extras ? `<a href="#/l/${encodeURIComponent(l.id)}" class="badge">📎 материалы: ${extras}</a>` : `<a href="#/l/${encodeURIComponent(l.id)}" class="badge">+ материалы урока</a>`}
@@ -245,11 +270,10 @@
             const n = s.recordings.length + s.sentences.length;
             return `
             <div class="row ${s.learned ? "learned" : ""}" data-key="${esc(w.key)}">
-              <input type="checkbox" class="learn" ${inPractice(w.key) ? "checked" : ""} title="Практиковать (в карточках)">
+              ${toggles(w.key)}
               <div class="row-he" data-open>${esc(w.he.replace(/\s*[-–]\s*/g, " – "))}</div>
               <div class="row-ru" data-open><span class="ru-text">${esc(w.ru)}</span>${w.tr ? `<small>${esc(w.tr)}</small>` : ""}</div>
               <div class="row-tools">
-                ${s.learned ? `<span class="badge done-badge" title="Выучено">✓ выучено</span>` : ""}
                 ${n ? `<span class="badge" title="записей и предложений">✍︎ ${n}</span>` : ""}
                 <button class="icon say" title="Послушать">🔊</button>
               </div>
@@ -262,13 +286,14 @@
     $("#search").addEventListener("input", (e) => { ui.q = e.target.value; const pos = e.target.selectionStart; renderDictionary(); const s = $("#search"); s.focus(); s.setSelectionRange(pos, pos); });
     app.querySelectorAll("[data-filter]").forEach((b) => b.addEventListener("click", () => { ui.filter = b.dataset.filter; localStorage.setItem("filter", ui.filter); renderDictionary(); }));
     $("#hideRu").addEventListener("change", (e) => { ui.hideRu = e.target.checked; localStorage.setItem("hideRu", ui.hideRu ? "1" : ""); renderDictionary(); });
-    app.querySelectorAll(".practice-all").forEach((cb) => cb.addEventListener("change", async () => {
-      for (const w of findLesson(cb.dataset.lesson).words) await setPractice(w.key, cb.checked);
+    app.querySelectorAll(".all-toggle").forEach((cb) => cb.addEventListener("click", async () => {
+      const on = !cb.classList.contains("on");
+      for (const w of findLesson(cb.dataset.lesson).words) if (!get(w.key).learned) await setPractice(w.key, on);
       renderDictionary();
     }));
+    bindToggles(app, renderDictionary);
     app.querySelectorAll(".row").forEach((row) => {
       const key = row.dataset.key, w = findWord(key);
-      row.querySelector(".learn").addEventListener("change", async (e) => { await setPractice(key, e.target.checked); renderDictionary(); });
       row.querySelector(".say").addEventListener("click", () => speak(w.forms.join(", ")));
       row.querySelectorAll("[data-open]").forEach((el) => el.addEventListener("click", () => (location.hash = `#/w/${encodeURIComponent(key)}`)));
     });
@@ -304,7 +329,7 @@
                 ${lesson ? ` · слова: <a href="#/l/${encodeURIComponent(lesson.id)}">${esc(lesson.title)}</a>` : ""}</div>
             </div>
             <div class="inline">
-              <label class="learned-toggle"><input type="checkbox" id="learned" ${s.learned ? "checked" : ""}> Сделано</label>
+              <button class="tg-btn tg-learn ${s.learned ? "on" : ""}" id="exDone">${ICON.learned}<span>Сделано</span></button>
               ${ex.own ? `<button class="icon danger" id="exDel" title="Удалить задание">✕</button>` : ""}
             </div>
           </div>
@@ -327,10 +352,7 @@
         <div class="hero">
           <div class="hero-top">
             <div class="forms">${word.forms.map((f) => `<span class="form-chip" data-say="${esc(f)}">${esc(f)} <span class="spk">🔊</span></span>`).join("")}</div>
-            <div class="stack">
-              <label class="learned-toggle"><input type="checkbox" id="practiceToggle" ${inPractice(key) ? "checked" : ""}> Практиковать</label>
-              <label class="learned-toggle"><input type="checkbox" id="learned" ${s.learned ? "checked" : ""}> Выучила</label>
-            </div>
+            <div id="wordToggles">${toggles(key, true)}</div>
           </div>
           <div class="ru">${esc(word.ru)}</div>
           ${word.tr ? `<div class="tr">${esc(word.tr)}</div>` : ""}
@@ -422,10 +444,10 @@
       if (!(await ask("Удалить задание вместе с записями к нему?"))) return;
       await del(key); location.hash = "#/practice";
     });
-    if (ex) $("#learned").addEventListener("change", (e) => update(key, (v) => (v.learned = e.target.checked)));
+    if (ex) $("#exDone").addEventListener("click", async (e) => { const v = await update(key, (v) => (v.learned = !v.learned)); e.currentTarget.classList.toggle("on", v.learned); });
     if (word) {
-      $("#learned").addEventListener("change", async (e) => { await setLearned(key, e.target.checked); $("#practiceToggle").checked = inPractice(key); });
-      $("#practiceToggle").addEventListener("change", async (e) => { await setPractice(key, e.target.checked); $("#learned").checked = get(key).learned; });
+      const refresh = () => { $("#wordToggles").innerHTML = toggles(key, true); bindToggles($("#wordToggles"), refresh); };
+      bindToggles($("#wordToggles"), refresh);
     }
 
     // запись
@@ -497,11 +519,11 @@
   }
 
   // ---------- карточки ----------
-  const deck = { active: false, order: [], learned: 0, seen: 0, flipped: false, dir: localStorage.getItem("cardDir") || "he", lesson: localStorage.getItem("cardLesson") || "" };
+  const deck = { hist: [], active: false, order: [], learned: 0, seen: 0, flipped: false, dir: localStorage.getItem("cardDir") || "he", lesson: localStorage.getItem("cardLesson") || "" };
   const shuffle = (a) => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
   function startDeck() {
     deck.order = shuffle(WORDS.filter((w) => inPractice(w.key) && (!deck.lesson || w.lessonId === deck.lesson)).map((w) => w.key));
-    deck.active = deck.order.length > 0; deck.learned = 0; deck.seen = 0; deck.flipped = false;
+    deck.active = deck.order.length > 0; deck.learned = 0; deck.seen = 0; deck.flipped = false; deck.hist = [];
   }
   // слово уходит назад в колоду — в случайное место, но не сразу следующим
   function putBack() {
@@ -510,6 +532,14 @@
     const pos = n === 0 ? 0 : 1 + Math.floor(Math.random() * n);
     deck.order.splice(Math.min(pos, n), 0, k);
     deck.flipped = false; deck.seen++;
+  }
+  function next() { if (!deck.order.length) return; deck.hist.push({ key: deck.order[0] }); putBack(); renderCards(); }
+  // назад: предыдущая карточка снова первая; если её отметили «выучила» — отметка снимается
+  async function prev() {
+    const h = deck.hist.pop(); if (!h) return;
+    if (h.learned) { await setLearned(h.key, false); deck.learned--; }
+    deck.order = deck.order.filter((k) => k !== h.key); deck.order.unshift(h.key);
+    deck.flipped = false; renderCards();
   }
   function renderCards() {
     if (!deck.active || !deck.order.length) startDeck();
@@ -528,7 +558,9 @@
     if (!w) {
       app.innerHTML = head + `<div class="section" style="text-align:center;padding:40px">
         <h3>${deck.learned ? "🎉 Все слова выучены!" : "Нет слов для практики"}</h3>
-        <p class="hint">Отметь галочкой «практиковать» слова в <a href="#/">словаре</a>.</p></div>`;
+        <p class="hint">Нажми ${ICON.practice} «практиковать» у слов в <a href="#/">словаре</a>.</p>
+        ${deck.hist.length ? `<button id="cPrev">${ICON.prev} Предыдущая карточка</button>` : ""}</div>`;
+      $("#cPrev")?.addEventListener("click", prev);
     } else {
       const heSide = `<div class="card-he">${w.forms.map(esc).join(" – ")}</div>`;
       const ruSide = `<div class="card-ru">${esc(w.ru)}</div>`;
@@ -539,26 +571,30 @@
         ${w.note ? `<div class="note">${esc(w.note)}</div>` : ""}
         <button class="icon say-card" title="Послушать ещё раз">🔊</button>`;
       app.innerHTML = head + `
-        <div class="flashcard ${deck.flipped ? "flipped" : ""}" id="card" title="Клик или пробел — перевернуть">
-          <div class="card-face">${front}${deck.flipped ? `<hr>${back}` : `<div class="item-meta card-hint">Не помнишь? Нажми на карточку, чтобы перевернуть</div>`}</div>
+        <div class="flashcard ${deck.flipped ? "flipped" : ""}" id="card" title="Нажми или пробел — перевернуть">
+          <span class="flip-ico" title="Перевернуть">${ICON.flip}</span>
+          <div class="card-face">${deck.flipped ? back : `${front}<div class="item-meta card-hint">${ICON.flip} не помнишь — переверни</div>`}</div>
         </div>
         <div class="card-actions">
-          ${deck.flipped ? "" : `<button class="primary" id="flip">↻ Перевернуть</button>`}
-          <button id="cLearned">✓ Выучила</button>
-          <button id="cBack">↺ Вернуться (дальше)</button>
-          <a class="btn" id="cMore" href="#/w/${encodeURIComponent(w.key)}">🎯 Практиковать больше →</a>
+          <button id="cPrev" class="nav-btn" ${deck.hist.length ? "" : "disabled"} title="Предыдущая карточка (←)">${ICON.prev}<span>Назад</span></button>
+          <div class="card-mid">
+            <button id="cLearned" class="tg-btn tg-learn">${ICON.learned}<span>Выучила</span></button>
+            <a class="btn more-btn" id="cMore" href="#/w/${encodeURIComponent(w.key)}">${ICON.practice}<span>Практиковать больше</span></a>
+          </div>
+          <button id="cNext" class="nav-btn primary" title="Следующая карточка (→)"><span>Дальше</span>${ICON.next}</button>
         </div>`;
-      const flip = () => { if (deck.flipped) return; deck.flipped = true; renderCards(); speak(w.forms.join(", ")); };
+      const flip = () => { deck.flipped = !deck.flipped; renderCards(); if (deck.flipped) speak(w.forms.join(", ")); };
       $("#card").addEventListener("click", (e) => { if (e.target.closest(".say-card")) return; flip(); });
-      $("#flip")?.addEventListener("click", flip);
       app.querySelector(".say-card")?.addEventListener("click", () => speak(w.forms.join(", ")));
-      $("#cLearned").addEventListener("click", async () => { await setLearned(w.key, true); deck.order.shift(); deck.learned++; deck.flipped = false; toast("Выучено ✓"); renderCards(); });
-      $("#cBack").addEventListener("click", () => { putBack(); renderCards(); });
-      $("#cMore").addEventListener("click", () => { update(w.key, (v) => (v.hard = (v.hard || 0) + 1)); putBack(); });
+      $("#cLearned").addEventListener("click", async () => { deck.hist.push({ key: w.key, learned: true }); await setLearned(w.key, true); deck.order.shift(); deck.learned++; deck.flipped = false; toast("Выучено ✓"); renderCards(); });
+      $("#cNext").addEventListener("click", next);
+      $("#cPrev").addEventListener("click", prev);
+      $("#cMore").addEventListener("click", () => { update(w.key, (v) => (v.hard = (v.hard || 0) + 1)); deck.hist.push({ key: w.key }); putBack(); });
       document.onkeydown = (e) => {
         if (e.target.matches("input,textarea,select")) return;
         if (e.code === "Space") { e.preventDefault(); flip(); }
-        if (e.key === "ArrowRight") { putBack(); renderCards(); }
+        if (e.key === "ArrowRight") next();
+        if (e.key === "ArrowLeft") prev();
       };
     }
     $("#cardLesson").addEventListener("change", (e) => { deck.lesson = e.target.value; localStorage.setItem("cardLesson", deck.lesson); startDeck(); renderCards(); });

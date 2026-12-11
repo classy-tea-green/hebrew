@@ -69,7 +69,7 @@ textarea.he-input, input.he-input { font-family: var(--he-font); font-size: 20px
 .bar { width: 110px; height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; }
 .bar > i { display: block; height: 100%; background: var(--accent); }
 
-.row { display: grid; grid-template-columns: 34px 1fr 1fr auto; align-items: center; gap: 12px; padding: 10px 16px; border-bottom: 1px solid #f0ede6; }
+.row { display: grid; grid-template-columns: auto 1fr 1fr auto; align-items: center; gap: 12px; padding: 10px 16px; border-bottom: 1px solid #f0ede6; }
 .row:last-child { border-bottom: 0; }
 .row:hover { background: #fbfaf7; }
 .row.learned .row-he { color: var(--muted); }
@@ -128,7 +128,7 @@ mark.hl { background: #fff0b3; border-radius: 3px; padding: 0 2px; cursor: point
 .toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: #222; color: #fff; padding: 10px 16px; border-radius: 8px; font-size: 14px; z-index: 20; }
 
 @media (max-width: 640px) {
-  .row { grid-template-columns: 28px 1fr auto; }
+  .row { grid-template-columns: auto 1fr auto; }
   .row-ru { grid-column: 2 / 4; grid-row: 2; }
   .grid2 { grid-template-columns: 1fr; }
 }
@@ -198,3 +198,32 @@ button.danger-bg { background: var(--warn); border-color: var(--warn); }
 .hp-miss { font-size: 14px; }
 .hp-whole { margin-top: 8px; width: 100%; }
 .hp-link { display: inline-block; margin-top: 6px; font-size: 13px; }
+
+/* ---------- кнопки практиковать / выучено ---------- */
+.tg { display: inline-flex; gap: 6px; }
+.tg-btn { display: inline-flex; align-items: center; gap: 6px; border: 1.5px solid var(--line); background: #fff; color: #a8a398; border-radius: 10px; padding: 6px 8px; cursor: pointer; transition: background .12s, color .12s, border-color .12s; }
+.tg-btn:hover:not(:disabled) { border-color: #bdb6a6; color: var(--ink); }
+.tg-btn span { font-size: 14px; }
+.tg-prac.on { background: #fff4e0; border-color: #f0b54a; color: #b26b00; }
+.tg-learn.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+.tg-btn:disabled { opacity: .35; cursor: not-allowed; }
+.tg-btn.mini { padding: 2px 4px; border-radius: 6px; cursor: default; vertical-align: middle; }
+.tg-btn.mini svg { width: 14px; height: 14px; }
+.legend { font-size: 13px; color: var(--muted); display: inline-flex; align-items: center; gap: 5px; }
+.legend .tg-btn + * { margin-right: 6px; }
+.lesson-head .all-toggle { margin-right: 10px; padding: 4px 6px; }
+.row.learned .row-ru { color: var(--muted); }
+
+/* ---------- карточки: навигация и переворот ---------- */
+.flashcard { position: relative; }
+.flip-ico { position: absolute; top: 12px; right: 12px; width: 36px; height: 36px; border-radius: 50%; display: flex; align-items: center; justify-content: center; color: var(--accent); background: var(--accent-soft); }
+.flashcard:hover .flip-ico { transform: rotate(90deg); transition: transform .25s; }
+.card-hint { display: inline-flex; align-items: center; gap: 6px; }
+.card-hint svg { width: 14px; height: 14px; }
+.card-actions { justify-content: space-between; align-items: center; }
+.card-mid { display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; }
+.nav-btn { display: inline-flex; align-items: center; gap: 4px; font-size: 15px; padding: 10px 14px; }
+.more-btn { display: inline-flex; align-items: center; gap: 6px; }
+.card-actions .tg-btn { padding: 10px 14px; color: var(--accent); border-color: #cfe2d8; }
+.card-actions .tg-btn span { font-size: 15px; }
+@media (max-width: 640px) { .card-mid { order: 3; width: 100%; } }
