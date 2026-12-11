@@ -41,6 +41,9 @@
     });
   }
 
+  // текст с вкраплениями иврита: каждый ивритский кусок изолируем, чтобы корни (ש-ח-ה) не переворачивались
+  const bidi = (t) => esc(t).replace(/[\u0590-\u05FF](?:[\u0590-\u05FF\s\-–״׳"']*[\u0590-\u05FF])?/g, (m) => `<bdi dir="rtl" class="he-inline">${m}</bdi>`);
+
   // ---------- модель ----------
   const LESSONS = (window.LESSONS || []).map((l) => ({
     ...l,
@@ -415,7 +418,7 @@
           </div>
           <p class="hint hint-tip">💡 Не знаешь слово? Выдели его (или целую фразу) — появится подсказка на иврите с произношением.</p>
           ${HINTS[ex.id]
-            ? `<div class="material-body ex-text" data-ex="${esc(ex.id)}">${HINTS[ex.id].sentences.map((par) => par.map((sn) => `<span class="sent" data-s="${esc(sn[0])}">${esc(sn[0])}</span>`).join(" ")).join("\n\n")}</div>`
+            ? `<div class="material-body ex-text" data-ex="${esc(ex.id)}">${HINTS[ex.id].sentences.map((par) => par.map((sn) => `<span class="sent" data-s="${esc(sn[0])}">${markMine(sn[0])}</span>`).join(" ")).join("\n\n")}</div>`
             : `<div class="material-body ex-text ${isHebrew(ex.text) ? "rtl" : ""}" data-ex="${esc(ex.id)}">${highlight(ex.text, hlForms)}</div>`}
           ${ex.answer ? `
           <details class="item answer">
@@ -436,7 +439,7 @@
           </div>
           <div class="ru">${esc(word.ru)}</div>
           ${word.tr ? `<div class="tr">${esc(word.tr)}</div>` : ""}
-          ${word.note ? `<div class="note">${esc(word.note)}</div>` : ""}
+          ${word.note ? `<div class="note">${bidi(word.note)}</div>` : ""}
           <div class="item-meta" style="margin-top:8px">${word.source ? `Откуда: ${esc(word.source)} · ` : ""}${word.mine ? `<button class="icon danger" id="mineDel">Удалить из словаря</button> · ` : ""}${fixLink(word, lesson.title)}</div>
           <div class="pager">
             <span>${prev ? `<a href="#/w/${encodeURIComponent(prev.key)}">← <span class="he">${esc(prev.forms[0])}</span></a>` : ""}</span>
@@ -654,7 +657,7 @@
         ${deck.dir === "he" ? ruSide : heSide}
         <div class="card-tr">${esc(w.tr || "")}</div>
         <div class="card-fix">${fixLink(w, "карточки, " + (findLesson(w.lessonId)?.title || ""))}</div>
-        ${w.note ? `<div class="note">${esc(w.note)}</div>` : ""}
+        ${w.note ? `<div class="note">${bidi(w.note)}</div>` : ""}
         <button class="icon say-card" title="Послушать ещё раз">🔊</button>`;
       app.innerHTML = head + `
         <div class="flashcard ${deck.flipped ? "flipped" : ""}" id="card" title="Нажми или пробел — перевернуть">
@@ -685,6 +688,24 @@
     }
     $("#cardLesson").addEventListener("change", (e) => { deck.lesson = e.target.value; localStorage.setItem("cardLesson", deck.lesson); startDeck(); renderCards(); });
     app.querySelectorAll("[data-dir]").forEach((b) => b.addEventListener("click", () => { deck.dir = b.dataset.dir; localStorage.setItem("cardDir", deck.dir); deck.flipped = false; renderCards(); }));
+  }
+
+  // ---------- подсветка в тексте слов, добавленных в «Мои слова» ----------
+  const reEsc = (t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  function markMine(text) {
+    const rus = [...new Set(userList().map((w) => (w.ru || "").trim()).filter((r) => r.length > 1))].sort((a, b) => b.length - a.length);
+    if (!rus.length) return esc(text);
+    const L = "a-zа-яё";
+    const re = new RegExp(`(?<![${L}])(${rus.map((r) => reEsc(r).replace(/е|ё/gi, "[её]")).join("|")})(?![${L}])`, "giu");
+    let out = "", last = 0;
+    for (const m of text.matchAll(re)) {
+      out += esc(text.slice(last, m.index)) + `<mark class="mine-hl" title="Есть в «Моих словах»">${esc(m[0])}</mark>`;
+      last = m.index + m[0].length;
+    }
+    return out + esc(text.slice(last));
+  }
+  function refreshMineMarks() {
+    document.querySelectorAll(".ex-text .sent").forEach((el) => (el.innerHTML = markMine(el.dataset.s)));
   }
 
   // ---------- подсказки при выделении ----------
@@ -726,7 +747,7 @@
         <div class="hp-ru">${esc(e.ru)}</div>
         <div class="hp-he"><span class="he">${esc(e.he)}</span> <button class="icon" data-hsay="${esc(e.he)}" title="Послушать">🔊</button></div>
         <div class="hp-tr">${esc(e.tr)}</div>
-        ${e.note ? `<div class="hp-note">${esc(e.note)}</div>` : ""}
+        ${e.note ? `<div class="hp-note">${bidi(e.note)}</div>` : ""}
         <div class="hp-actions">${addBtn(e)} ${fixLink(e, popSource, "fix-link hp-fix")}</div>
       </div>`;
   const sentRow = (sn) => `
@@ -779,7 +800,7 @@
     const add = e.target.closest("[data-add]");
     if (add) {
       addUserWord(popEntries[+add.dataset.add], popSource).then(() => {
-        add.outerHTML = `<span class="hp-added">✓ добавлено в «Мои слова»</span>`; toast("Добавлено в словарь");
+        add.outerHTML = `<span class="hp-added">✓ добавлено в «Мои слова»</span>`; toast("Добавлено в словарь"); refreshMineMarks();
       });
       return;
     }
@@ -788,7 +809,7 @@
       ph.remove();
       const box = pop.querySelector(".hp-phrase-box"); box.hidden = false;
       box.innerHTML = addFormHtml(popPhrase, "Иврит собран из отдельных слов — проверь порядок и окончания (на иврите прилагательное идёт после существительного).");
-      bindAddForm(box.querySelector(".add-form"), popSource, () => (box.innerHTML = `<span class="hp-added">✓ фраза добавлена в «Мои слова»</span>`));
+      bindAddForm(box.querySelector(".add-form"), popSource, () => { box.innerHTML = `<span class="hp-added">✓ фраза добавлена в «Мои слова»</span>`; refreshMineMarks(); });
       return;
     }
     const whole = e.target.closest(".hp-whole");
