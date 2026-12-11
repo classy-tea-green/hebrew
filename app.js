@@ -97,6 +97,34 @@
   const rootKey = (r) => `r:${r}`;
   const sameRoot = (w) => { const r = rootOf(w); return r ? WORDS.filter((x) => x !== w && rootOf(x) === r) : []; };
 
+  // ---------- примеры: фразы и предложения со словами (хранятся списком в записи "examples") ----------
+  // Пример привязан к словам явно (words) и автоматически — если в его иврите есть форма слова.
+  const EX_KEY = "examples";
+  const exList = () => cache.get(EX_KEY)?.list || [];
+  const bareHe0 = (t) => (t || "").replace(/[\u0591-\u05C7]/g, "").trim();
+  const tokHe = (t) => (t.match(/[\u0590-\u05FF"'״׳]+/g) || []).map(bareHe0);
+  function heHasForm(he, f) {
+    f = bareHe0(f); if (f.length < 2 || f.endsWith("...")) return false;
+    if (/\s/.test(f)) return bareHe0(he).includes(f);
+    // приставки ו ה ב מ ש כ; ל не снимаем (לנוח — не נוח)
+    return tokHe(he).some((t) => t === f || (t.length > f.length && t.endsWith(f) && /^[והבמשכ]{1,3}$/.test(t.slice(0, t.length - f.length))));
+  }
+  const exLinked = (x, w) => (x.words || []).includes(w.key) || w.forms.some((f) => heHasForm(x.he, f));
+  const examplesFor = (w) => exList().filter((x) => exLinked(x, w));
+  const wordsOfEx = (x) => WORDS.filter((w) => exLinked(x, w));
+  async function addExample(x, keys = []) {
+    let added = false;
+    await update(EX_KEY, (v) => {
+      v.list = v.list || [];
+      const ex = v.list.find((y) => bareHe0(y.he) === bareHe0(x.he));
+      if (ex) ex.words = [...new Set([...(ex.words || []), ...keys])];
+      else { v.list = [{ id: uid(), ru: x.ru, he: x.he, tr: x.tr || "", source: x.source || "", words: keys, date: Date.now() }, ...v.list]; added = true; }
+    });
+    return added;
+  }
+  const updateExample = (id, fn) => update(EX_KEY, (v) => { const x = (v.list || []).find((y) => y.id === id); if (x) fn(x); });
+  const removeExample = (id) => update(EX_KEY, (v) => (v.list = (v.list || []).filter((y) => y.id !== id)));
+
   // ---------- свои слова (добавленные из подсказок) ----------
   const USER_KEY = "userwords", MINE = "mine", LOOSE = "misc"; // LOOSE — урок «Мои слова»
   const userList = () => cache.get(USER_KEY)?.list || [];
@@ -121,6 +149,37 @@
     const added = userList().map((w) => ({ ...w, mine: true, lessonId: LOOSE, key: mineKey(w), forms: splitForms(w.he) }));
     l.words = [...l.words.filter((w) => !w.mine), ...added].sort((a, b) => wDate(b) - wDate(a));
     WORDS.push(...added);
+  }
+  // слова, добавленные из подсказок в форме из текста (шее, стали), → начальная форма + пример из текста
+  async function migrateUserWords() {
+    const list = userList(); if (!list.length) return;
+    const moves = [], out = [];
+    for (const w of list) {
+      let nw = w, mv = null;
+      for (const id of Object.keys(HINTS)) {
+        const h = glossaryFor(id), e = h._map.get(norm(w.ru || "")); if (!e) continue;
+        const tw = tokHe(w.he), te = tokHe(e.he);
+        if (!tw.length || !tw.every((t) => te.includes(t))) continue;
+        const L = lemmaOf(h, e);
+        if (L.ru === w.ru && L.he === w.he) break;
+        const sent = h.sentences.flat().find(([ru]) => (" " + norm(ru) + " ").includes(" " + norm(w.ru) + " "));
+        nw = { ...w, ru: L.ru, he: L.he, tr: L.tr, note: L.note || w.note, root: rootOf(L) || w.root, textForms: [...new Set([...(w.textForms || []), w.ru])] };
+        mv = { old: mineKey(w), neu: mineKey(nw), ctx: sent ? contextFor(h, sent[0], e.ru) : null, source: w.source };
+        break;
+      }
+      if (mv && out.some((o) => o.he === nw.he && o.ru === nw.ru)) { moves.push({ ...mv, dup: true }); continue; }
+      out.push(nw); if (mv) moves.push(mv);
+    }
+    if (!moves.length) return;
+    await update(USER_KEY, (v) => (v.list = out));
+    for (const m of moves) {
+      if (cache.has(m.old) && m.old !== m.neu) {
+        const o = get(m.old), n = get(m.neu);
+        await put(m.neu, { ...n, ...o, recordings: [...n.recordings, ...o.recordings], sentences: [...n.sentences, ...o.sentences], links: [...n.links, ...o.links], materials: [...n.materials, ...o.materials] });
+        await del(m.old);
+      }
+      if (m.ctx) await addExample({ ...m.ctx, source: m.source || "" }, [m.neu]);
+    }
   }
   // одинаковая ссылка/материал у 2+ однокоренных слов → переносим в общий для корня (один раз, при загрузке)
   async function mergeRootDuplicates() {
@@ -153,7 +212,7 @@
   }
   async function addUserWord(e, source) {
     if (inDict(e)) return;
-    await update(USER_KEY, (v) => { v.list = [{ he: e.he, ru: e.ru, tr: e.tr || "", note: e.note || "", root: rootOf(e), source: source || "", date: Date.now() }, ...(v.list || [])]; });
+    await update(USER_KEY, (v) => { v.list = [{ he: e.he, ru: e.ru, tr: e.tr || "", note: e.note || "", root: rootOf(e), textForms: e.textForms || [], source: source || "", date: Date.now() }, ...(v.list || [])]; });
     refreshUserWords();
   }
   async function removeUserWord(key) {
@@ -305,6 +364,41 @@
       await addUserWord(e, source); toast("Добавлено в словарь"); done && done();
     });
   }
+  function exFormHtml(pre = {}, warn = "") {
+    return `<div class="ex-form stack">
+      ${warn ? `<div class="hp-note">${esc(warn)}</div>` : ""}
+      <input type="text" class="ef-ru" placeholder="Фраза по-русски, например: цепочка на шее" value="${esc(pre.ru || "")}">
+      <input type="text" class="he-input ef-he" dir="rtl" placeholder="На иврите" value="${esc(pre.he || "")}">
+      <input type="text" class="ef-tr" placeholder="Произношение (необязательно)" value="${esc(pre.tr || "")}">
+      <div><button class="primary ef-save">${pre.id ? "Сохранить" : "Добавить пример"}</button></div>
+    </div>`;
+  }
+  // keys — слова, к которым пример привязать явно; done(слова, к которым он относится)
+  function bindExForm(form, keys, source, done, editId) {
+    form.querySelector(".ef-save").addEventListener("click", async () => {
+      const v = (c) => form.querySelector(c).value.trim();
+      const x = { ru: v(".ef-ru"), he: v(".ef-he"), tr: v(".ef-tr"), source };
+      if (!x.ru || !x.he) return toast("Нужны фраза и её перевод на иврит");
+      if (editId) { await updateExample(editId, (y) => Object.assign(y, { ru: x.ru, he: x.he, tr: x.tr })); return done && done(); }
+      const ws = keys.length ? keys.map(findWord).filter(Boolean) : wordsOfEx(x);
+      if (!ws.length) return toast("В этой фразе нет слов из словаря — добавь пример со страницы слова");
+      await addExample(x, keys); done && done(ws);
+    });
+  }
+  const exItem = (x, forms) => `
+    <div class="item ex-item" data-exid="${x.id}">
+      <div class="item-head">
+        <div class="item-meta">${esc(x.ru)}</div>
+        <div class="inline">
+          <button class="icon" data-say="${esc(x.he)}" title="Послушать">🔊</button>
+          <button class="icon" data-exedit="${x.id}" title="Исправить">✎</button>
+          <button class="icon danger" data-exdel="${x.id}" title="Удалить пример">✕</button>
+        </div>
+      </div>
+      <div class="item-text">${highlight(x.he, forms)}</div>
+      ${x.tr ? `<div class="hp-tr">${esc(x.tr)}</div>` : ""}
+      ${x.learned ? `<div class="item-meta">✓ выучен в карточках · <button class="icon" data-exunlearn="${x.id}">вернуть в практику</button></div>` : ""}
+    </div>`;
   const REPO = "classy-tea-green/hebrew";
   function fixUrl(e, where) {
     const body = `**Иврит:** ${e.he || ""}\n**Перевод в приложении:** ${e.ru || ""}\n**Произношение:** ${e.tr || ""}\n**Где:** ${where || ""}\n\n**Что исправить:**\n\n\n_(можно вставить скриншот из словаря — Cmd+V прямо сюда)_`;
@@ -393,6 +487,7 @@
               <div class="row-he" data-open>${esc(w.he.replace(/\s*[-–]\s*/g, " – "))}</div>
               <div class="row-ru" data-open><span class="ru-text">${esc(w.ru)}</span>${w.tr ? `<small>${esc(w.tr)}</small>` : ""}</div>
               <div class="row-tools">
+                ${examplesFor(w).length ? `<span class="badge" title="примеров">💬 ${examplesFor(w).length}</span>` : ""}
                 ${n ? `<span class="badge" title="записей и предложений">✍︎ ${n}</span>` : ""}
                 <button class="icon say" title="Послушать">🔊</button>
               </div>
@@ -517,6 +612,14 @@
     app.innerHTML = `
       ${hero}
       ${pracLinks}
+      ${word ? `
+      <div class="section" id="exSection">
+        <h3>💬 Примеры</h3>
+        <p class="hint">Фразы и предложения с этим словом. Когда слово в практике ${ICON.practice}, они попадают в карточки «Фразы».</p>
+        <div id="exList">${examplesFor(word).map((x) => exItem(x, hlForms)).join("") || `<div class="empty">Пока нет примеров.</div>`}</div>
+        <div class="add-title">+ Добавить пример</div>
+        ${exFormHtml()}
+      </div>` : ""}
 
       <div class="section" id="recSection">
         <h3>🎙 Запись голоса</h3>
@@ -596,6 +699,20 @@
       bindToggles($("#wordToggles"), refresh);
     }
 
+    // примеры
+    if (word) {
+      const sec = $("#exSection");
+      bindExForm(sec.querySelector(".add-title + .ex-form"), [key], "", () => { toast("Пример добавлен"); rerender(); });
+      sec.querySelectorAll("[data-exdel]").forEach((b) => b.addEventListener("click", async () => {
+        if (!(await ask("Удалить пример? Он пропадёт у всех слов, к которым относится."))) return;
+        await removeExample(b.dataset.exdel); rerender();
+      }));
+      sec.querySelectorAll("[data-exunlearn]").forEach((b) => b.addEventListener("click", async () => { await updateExample(b.dataset.exunlearn, (y) => (y.learned = false)); rerender(); }));
+      sec.querySelectorAll("[data-exedit]").forEach((b) => b.addEventListener("click", () => {
+        const x = exList().find((y) => y.id === b.dataset.exedit); const it = b.closest(".ex-item");
+        it.innerHTML = exFormHtml(x); bindExForm(it.querySelector(".ex-form"), [], "", () => rerender(), x.id);
+      }));
+    }
     // запись
     $("#recFile")?.addEventListener("change", async (e) => {
       const f = e.target.files[0]; if (!f) return;
@@ -665,10 +782,14 @@
   }
 
   // ---------- карточки ----------
-  const deck = { hist: [], active: false, order: [], learned: 0, seen: 0, flipped: false, dir: localStorage.getItem("cardDir") || "he", lesson: localStorage.getItem("cardLesson") || "" };
+  const deck = { mode: localStorage.getItem("cardMode") || "words", hist: [], active: false, order: [], learned: 0, seen: 0, flipped: false, dir: localStorage.getItem("cardDir") || "he", lesson: localStorage.getItem("cardLesson") || "" };
   const shuffle = (a) => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+  // колода: слова (ключи w:…) и/или фразы (x:<id>) — фразы тех слов, что в практике
   function startDeck() {
-    deck.order = shuffle(WORDS.filter((w) => inPractice(w.key) && (!deck.lesson || w.lessonId === deck.lesson)).map((w) => w.key));
+    const inLesson = (w) => !deck.lesson || w.lessonId === deck.lesson;
+    const words = deck.mode === "phrases" ? [] : WORDS.filter((w) => inPractice(w.key) && inLesson(w)).map((w) => w.key);
+    const phrases = deck.mode === "words" ? [] : exList().filter((x) => !x.learned && wordsOfEx(x).some((w) => inPractice(w.key) && inLesson(w))).map((x) => "x:" + x.id);
+    deck.order = shuffle([...words, ...phrases]);
     deck.active = deck.order.length > 0; deck.learned = 0; deck.seen = 0; deck.flipped = false; deck.hist = [];
   }
   // слово уходит назад в колоду — в случайное место, но не сразу следующим
@@ -683,42 +804,55 @@
   // назад: предыдущая карточка снова первая; если её отметили «выучила» — отметка снимается
   async function prev() {
     const h = deck.hist.pop(); if (!h) return;
-    if (h.learned) { await setLearned(h.key, false); deck.learned--; }
+    if (h.learned) { if (h.key.startsWith("x:")) await updateExample(h.key.slice(2), (y) => (y.learned = false)); else await setLearned(h.key, false); deck.learned--; }
     deck.order = deck.order.filter((k) => k !== h.key); deck.order.unshift(h.key);
     deck.flipped = false; renderCards();
   }
   function renderCards() {
     if (!deck.active || !deck.order.length) startDeck();
-    const w = findWord(deck.order[0]);
+    const cur = deck.order[0];
+    const x = cur && cur.startsWith("x:") ? exList().find((y) => y.id === cur.slice(2)) : null;
+    const w = x ? null : cur && findWord(cur);
     const lessonsOpt = `<option value="">все уроки</option>${LESSONS.map((l) => `<option value="${esc(l.id)}" ${deck.lesson === l.id ? "selected" : ""}>${esc(l.title)}</option>`).join("")}`;
     const head = `
       <a class="back" href="#/practice">← Практика</a>
       <div class="toolbar cards-bar">
         <select id="cardLesson" style="width:auto">${lessonsOpt}</select>
         <div class="seg">
+          ${[["words", "Слова"], ["phrases", "Фразы"], ["mix", "Вперемешку"]].map(([m, t]) => `<button data-mode="${m}" class="${deck.mode === m ? "on" : ""}">${t}</button>`).join("")}
+        </div>
+        <div class="seg">
           <button data-dir="he" class="${deck.dir === "he" ? "on" : ""}">иврит → перевод</button>
           <button data-dir="ru" class="${deck.dir === "ru" ? "on" : ""}">перевод → иврит</button>
         </div>
         <span class="item-meta">в колоде: ${deck.order.length} · выучено за сессию: ${deck.learned}</span>
       </div>`;
-    if (!w) {
+    if (!w && !x) {
       app.innerHTML = head + `<div class="section" style="text-align:center;padding:40px">
-        <h3>${deck.learned ? "🎉 Все слова выучены!" : "Нет слов для практики"}</h3>
-        <p class="hint">Нажми ${ICON.practice} «практиковать» у слов в <a href="#/">словаре</a>.</p>
+        <h3>${deck.learned ? "🎉 Всё выучено!" : deck.mode === "phrases" ? "Нет фраз для практики" : "Нет слов для практики"}</h3>
+        <p class="hint">${deck.mode === "phrases" ? "Фразы берутся из примеров у слов, которые в практике. Добавь примеры на странице слова или из подсказок в рассказе." : `Нажми ${ICON.practice} «практиковать» у слов в <a href="#/">словаре</a>.`}</p>
         ${deck.hist.length ? `<button id="cPrev">${ICON.prev} Предыдущая карточка</button>` : ""}</div>`;
       $("#cPrev")?.addEventListener("click", prev);
     } else {
-      const heSide = `<div class="card-he">${w.forms.map(esc).join(" – ")}</div>`;
-      const ruSide = `<div class="card-ru">${esc(w.ru)}</div>`;
+      const ws = x ? wordsOfEx(x) : [];
+      const forms = ws.flatMap((v) => v.forms);
+      const heText = x ? x.he : w.forms.join(", ");
+      const heSide = x ? `<div class="card-he phrase">${highlight(x.he, forms)}</div>` : `<div class="card-he">${w.forms.map(esc).join(" – ")}</div>`;
+      const ruSide = `<div class="card-ru ${x ? "phrase" : ""}">${esc(x ? x.ru : w.ru)}</div>`;
       const front = deck.dir === "he" ? heSide : ruSide;
+      const exs = w ? examplesFor(w).slice(0, 2) : [];
       const back = `
         ${deck.dir === "he" ? ruSide : heSide}
-        <div class="card-tr">${esc(w.tr || "")}</div>
-        <div class="card-fix">${fixLink(w, "карточки, " + (findLesson(w.lessonId)?.title || ""))}</div>
-        ${w.note ? `<div class="note">${bidi(w.note)}</div>` : ""}
+        <div class="card-tr">${esc((x || w).tr || "")}</div>
+        ${x ? `<div class="card-words">слова: ${ws.map((v) => `<a class="form-chip sib" href="#/w/${encodeURIComponent(v.key)}">${esc(v.forms[0])}</a>`).join(" ")}</div>` : ""}
+        ${w ? `<div class="card-fix">${fixLink(w, "карточки, " + (findLesson(w.lessonId)?.title || ""))}</div>` : ""}
+        ${w && w.note ? `<div class="note">${bidi(w.note)}</div>` : ""}
+        ${exs.length ? `<div class="card-exs">${exs.map((y) => `<div><span class="he">${highlight(y.he, w.forms)}</span> <span class="item-meta">— ${esc(y.ru)}</span></div>`).join("")}</div>` : ""}
         <button class="icon say-card" title="Послушать ещё раз">🔊</button>`;
+      const moreHref = x ? (ws[0] ? `#/w/${encodeURIComponent(ws[0].key)}` : "#/") : `#/w/${encodeURIComponent(w.key)}`;
       app.innerHTML = head + `
-        <div class="flashcard ${deck.flipped ? "flipped" : ""}" id="card" title="Нажми или пробел — перевернуть">
+        <div class="flashcard ${deck.flipped ? "flipped" : ""} ${x ? "is-phrase" : ""}" id="card" title="Нажми или пробел — перевернуть">
+          ${x ? `<span class="card-kind">фраза</span>` : ""}
           <span class="flip-ico" title="Перевернуть">${ICON.flip}</span>
           <div class="card-face">${deck.flipped ? back : `${front}<div class="item-meta card-hint">${ICON.flip} не помнишь — переверни</div>`}</div>
         </div>
@@ -726,17 +860,21 @@
           <button id="cPrev" class="nav-btn" ${deck.hist.length ? "" : "disabled"} title="Предыдущая карточка (←)">${ICON.prev}<span>Назад</span></button>
           <div class="card-mid">
             <button id="cLearned" class="tg-btn tg-learn">${ICON.learned}<span>Выучила</span></button>
-            <a class="btn more-btn" id="cMore" href="#/w/${encodeURIComponent(w.key)}">${ICON.practice}<span>Практиковать больше</span></a>
+            <a class="btn more-btn" id="cMore" href="${moreHref}">${ICON.practice}<span>Практиковать больше</span></a>
           </div>
           <button id="cNext" class="nav-btn primary" title="Следующая карточка (→)"><span>Дальше</span>${ICON.next}</button>
         </div>`;
-      const flip = () => { deck.flipped = !deck.flipped; renderCards(); if (deck.flipped) speak(w.forms.join(", ")); };
+      const flip = () => { deck.flipped = !deck.flipped; renderCards(); if (deck.flipped) speak(heText); };
       $("#card").addEventListener("click", (e) => { if (e.target.closest(".say-card, a")) return; flip(); });
-      app.querySelector(".say-card")?.addEventListener("click", () => speak(w.forms.join(", ")));
-      $("#cLearned").addEventListener("click", async () => { deck.hist.push({ key: w.key, learned: true }); await setLearned(w.key, true); deck.order.shift(); deck.learned++; deck.flipped = false; toast("Выучено ✓"); renderCards(); });
+      app.querySelector(".say-card")?.addEventListener("click", () => speak(heText));
+      $("#cLearned").addEventListener("click", async () => {
+        deck.hist.push({ key: cur, learned: true });
+        if (x) await updateExample(x.id, (y) => (y.learned = true)); else await setLearned(w.key, true);
+        deck.order.shift(); deck.learned++; deck.flipped = false; toast("Выучено ✓"); renderCards();
+      });
       $("#cNext").addEventListener("click", next);
       $("#cPrev").addEventListener("click", prev);
-      $("#cMore").addEventListener("click", () => { update(w.key, (v) => (v.hard = (v.hard || 0) + 1)); deck.hist.push({ key: w.key }); putBack(); });
+      $("#cMore").addEventListener("click", () => { if (w) update(w.key, (v) => (v.hard = (v.hard || 0) + 1)); deck.hist.push({ key: cur }); putBack(); });
       document.onkeydown = (e) => {
         if (e.target.matches("input,textarea,select")) return;
         if (e.code === "Space") { e.preventDefault(); flip(); }
@@ -744,6 +882,7 @@
         if (e.key === "ArrowLeft") prev();
       };
     }
+    app.querySelectorAll("[data-mode]").forEach((b) => b.addEventListener("click", () => { deck.mode = b.dataset.mode; localStorage.setItem("cardMode", deck.mode); startDeck(); renderCards(); }));
     $("#cardLesson").addEventListener("change", (e) => { deck.lesson = e.target.value; localStorage.setItem("cardLesson", deck.lesson); startDeck(); renderCards(); });
     app.querySelectorAll("[data-dir]").forEach((b) => b.addEventListener("click", () => { deck.dir = b.dataset.dir; localStorage.setItem("cardDir", deck.dir); deck.flipped = false; renderCards(); }));
   }
@@ -751,7 +890,7 @@
   // ---------- подсветка в тексте слов, добавленных в «Мои слова» ----------
   const reEsc = (t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   function markMine(text) {
-    const rus = [...new Set(userList().map((w) => (w.ru || "").trim()).filter((r) => r.length > 1))].sort((a, b) => b.length - a.length);
+    const rus = [...new Set(userList().flatMap((w) => [w.ru, ...(w.textForms || [])]).map((r) => (r || "").trim()).filter((r) => r.length > 1))].sort((a, b) => b.length - a.length);
     if (!rus.length) return esc(text);
     const L = "a-zа-яё";
     const re = new RegExp(`(?<![${L}])(${rus.map((r) => reEsc(r).replace(/е|ё/gi, "[её]")).join("|")})(?![${L}])`, "giu");
@@ -778,6 +917,21 @@
     }
     return h;
   };
+  // начальная форма для словаря: шее → шея, стали → стать – они стали
+  function lemmaOf(h, e) {
+    const l = h && h.lemmas && h.lemmas[e.ru];
+    return { ...e, ...(l ? { ru: l[0], he: l[1] || e.he, tr: l[2] || e.tr } : {}), textForms: [e.ru] };
+  }
+  // пример из текста для слова: самая короткая фраза из подсказок в этом предложении, иначе всё предложение
+  function contextFor(h, sentRu, key) {
+    if (!h || !sentRu) return null;
+    const ns = " " + norm(sentRu) + " ", nk = norm(key);
+    const ph = h.glossary.flatMap(([keys, he, tr]) => keys.split("|").map((k) => ({ ru: k, he, tr })))
+      .filter((p) => /\s/.test(p.ru) && /\s/.test(p.he) && !/[–—]/.test(p.he) && norm(p.ru) !== nk && ns.includes(" " + norm(p.ru) + " ") && (" " + norm(p.ru) + " ").includes(" " + nk + " "));
+    if (ph.length) return ph.sort((a, b) => a.ru.length - b.ru.length)[0];
+    const sn = h._sent.get(norm(sentRu));
+    return sn ? { ru: sn.ru.replace(/[А-ЯЁ]{2,}/g, (m) => m.toLowerCase()), he: sn.he, tr: sn.tr } : null;
+  }
   // разбить выделение на известные фразы/слова (сначала самые длинные)
   function lookup(h, text) {
     const words = norm(text).split(" ").filter(Boolean), out = [];
@@ -795,10 +949,19 @@
   pop.className = "hint-pop"; pop.hidden = true; document.body.appendChild(pop);
   const hideHint = () => (pop.hidden = true);
   const gtLink = (t) => `https://translate.google.com/?sl=ru&tl=iw&text=${encodeURIComponent(t)}`;
-  let popEntries = [], popSource = "", popPhrase = null;
-  const addBtn = (e) => { const i = popEntries.push(e) - 1; const dw = dictWord(e); return inDict(e)
-    ? (dw ? `<a class="hp-added" href="#/w/${encodeURIComponent(dw.key)}" title="${esc(findLesson(dw.lessonId)?.title || "")}">✓ в словаре →</a>` : `<span class="hp-added">✓ в словаре</span>`)
-    : `<button class="hp-add" data-add="${i}" title="Добавить в «Мои слова»">+ в словарь</button>`; };
+  let popEntries = [], popSource = "", popPhrase = null, popH = null, popSent = null;
+  const hasExample = (ctx) => ctx && exList().some((y) => bareHe0(y.he) === bareHe0(ctx.he));
+  const addBtn = (e) => {
+    const L = lemmaOf(popH, e), ctx = contextFor(popH, popSent?.ru, e.ru);
+    const dw = dictWord(L) || dictWord(e) || WORDS.find((w) => w.mine && w.he === L.he && w.ru === L.ru);
+    const i = popEntries.push({ e, L, ctx, dw }) - 1;
+    const exBtn = ctx && !hasExample(ctx) ? ` <button class="hp-add" data-addex="${i}" title="${esc(ctx.ru)} — ${esc(ctx.he)}">+ пример</button>` : "";
+    if (dw || inDict(L)) return dw
+      ? `<span><a class="hp-added" href="#/w/${encodeURIComponent(dw.key)}" title="${esc(findLesson(dw.lessonId)?.title || "")}">✓ в словаре →</a>${exBtn}</span>`
+      : `<span class="hp-added">✓ в словаре</span>`;
+    return `<button class="hp-add" data-add="${i}" title="Добавить «${esc(L.ru)}»${ctx ? ` и пример «${esc(ctx.ru)}»` : ""}">+ в словарь</button>`;
+  };
+  const lemmaLine = (e) => { const L = lemmaOf(popH, e); return L.ru !== e.ru ? `<div class="hp-lemma">в словарь: <b>${esc(L.ru)}</b> · <span class="he">${esc(L.he)}</span></div>` : ""; };
   const hintRow = (e) => e.missing
     ? `<div class="hp-row hp-miss"><span>${esc(e.ru)}</span> <span class="item-meta">— нет в подсказках</span></div>`
     : `<div class="hp-row">
@@ -806,22 +969,25 @@
         <div class="hp-he"><span class="he">${esc(e.he)}</span> <button class="icon" data-hsay="${esc(e.he)}" title="Послушать">🔊</button></div>
         <div class="hp-tr">${esc(e.tr)}</div>
         ${e.note ? `<div class="hp-note">${bidi(e.note)}</div>` : ""}
+        ${lemmaLine(e)}
         <div class="hp-actions">${addBtn(e)} ${fixLink(e, popSource, "fix-link hp-fix")}</div>
       </div>`;
+  const exAddBtn = (x) => { const i = popEntries.push({ ex: x }) - 1; return hasExample(x) ? `<span class="hp-added">✓ уже в примерах</span>` : `<button class="hp-add" data-exsent="${i}" title="Добавить как пример к словам из словаря">+ как пример</button>`; };
   const sentRow = (sn) => `
       <div class="hp-row hp-sent">
         <div class="hp-he"><span class="he">${esc(sn.he)}</span> <button class="icon" data-hsay="${esc(sn.he)}" title="Послушать">🔊</button></div>
         <div class="hp-tr">${esc(sn.tr)}</div>
-        <div class="hp-actions">${addBtn({ ru: sn.ru.replace(/[А-ЯЁ]{2,}/g, (m) => m.toLowerCase()), he: sn.he, tr: sn.tr, note: "предложение" })} ${fixLink({ ru: sn.ru, he: sn.he, tr: sn.tr }, popSource, "fix-link hp-fix")}</div>
+        <div class="hp-actions">${exAddBtn({ ru: sn.ru.replace(/[А-ЯЁ]{2,}/g, (m) => m.toLowerCase()), he: sn.he, tr: sn.tr })} ${fixLink({ ru: sn.ru, he: sn.he, tr: sn.tr }, popSource, "fix-link hp-fix")}</div>
       </div>`;
   function showHint(sel) {
     const box = sel.anchorNode && (sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentElement).closest(".ex-text");
     const text = sel.toString().trim();
     if (!box || !text || !box.contains(sel.focusNode)) return;
     const h = glossaryFor(box.dataset.ex);
-    popEntries = []; popSource = findExercise(box.dataset.ex)?.title || "";
+    popEntries = []; popSource = findExercise(box.dataset.ex)?.title || ""; popH = h;
     const sentEl = (sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentElement).closest(".sent");
     const sent = h && sentEl ? h._sent.get(norm(sentEl.dataset.s)) : null;
+    popSent = sent;
     let html;
     if (!h) {
       html = `<div class="hp-row"><div class="hp-ru">${esc(text)}</div><div class="item-meta">Для этого текста подсказок пока нет — пришли его Claude, и он добавит.</div>
@@ -838,7 +1004,7 @@
         if (parts.length > 1) {
           const known = parts.filter((p) => !p.missing);
           popPhrase = { ru: text.replace(/\s+/g, " ").replace(/[А-ЯЁ]{2,}/g, (m) => m.toLowerCase()), he: known.map((p) => p.he).join(" "), tr: known.map((p) => p.tr).join(" ") };
-          html += `<button class="hp-phrase">+ вся фраза в словарь</button><div class="hp-phrase-box" hidden></div>`;
+          html += `<button class="hp-phrase">+ фраза как пример</button><div class="hp-phrase-box" hidden></div>`;
         }
         if (parts.some((p) => p.missing)) html += `<a class="hp-link" href="${gtLink(text)}" target="_blank" rel="noopener">Google Переводчик →</a>`;
         if (sent) html += `<button class="hp-whole">Всё предложение ↓</button><div class="hp-sent-box" hidden>${sentRow(sent)}</div>`;
@@ -857,17 +1023,36 @@
     if (e.target.closest(".hp-close")) return hideHint();
     const add = e.target.closest("[data-add]");
     if (add) {
-      addUserWord(popEntries[+add.dataset.add], popSource).then(() => {
-        add.outerHTML = `<span class="hp-added">✓ добавлено в «Мои слова»</span>`; toast("Добавлено в словарь"); refreshMineMarks();
-      });
+      const { L, ctx } = popEntries[+add.dataset.add];
+      (async () => {
+        await addUserWord(L, popSource);
+        const key = mineKey(L);
+        if (ctx) await addExample({ ...ctx, source: popSource }, [key]);
+        add.outerHTML = `<span class="hp-added">✓ добавлено: ${esc(L.ru)}${ctx ? ` + пример` : ""}</span>`;
+        toast(`В словаре: ${L.ru}${ctx ? ` · пример «${ctx.ru}»` : ""}`); refreshMineMarks();
+      })();
+      return;
+    }
+    const addex = e.target.closest("[data-addex]");
+    if (addex) {
+      const { ctx, dw } = popEntries[+addex.dataset.addex];
+      addExample({ ...ctx, source: popSource }, dw ? [dw.key] : []).then(() => { addex.outerHTML = `<span class="hp-added">✓ пример</span>`; toast(`Пример «${ctx.ru}» добавлен`); });
+      return;
+    }
+    const exs = e.target.closest("[data-exsent]");
+    if (exs) {
+      const { ex } = popEntries[+exs.dataset.exsent];
+      const ws = wordsOfEx(ex);
+      if (!ws.length) return toast("В этом предложении пока нет слов из твоего словаря — сначала добавь слово");
+      addExample({ ...ex, source: popSource }).then(() => { exs.outerHTML = `<span class="hp-added">✓ пример к: ${esc(ws.map((w) => w.ru).join(", "))}</span>`; });
       return;
     }
     const ph = e.target.closest(".hp-phrase");
     if (ph) {
       ph.remove();
       const box = pop.querySelector(".hp-phrase-box"); box.hidden = false;
-      box.innerHTML = addFormHtml(popPhrase, "Иврит собран из отдельных слов — проверь порядок и окончания (на иврите прилагательное идёт после существительного).");
-      bindAddForm(box.querySelector(".add-form"), popSource, () => { box.innerHTML = `<span class="hp-added">✓ фраза добавлена в «Мои слова»</span>`; refreshMineMarks(); });
+      box.innerHTML = exFormHtml(popPhrase, "Иврит собран из отдельных слов — проверь порядок и окончания (на иврите прилагательное идёт после существительного).");
+      bindExForm(box.querySelector(".ex-form"), [], popSource, (ws) => { box.innerHTML = `<span class="hp-added">✓ пример добавлен к: ${esc(ws.map((w) => w.ru).join(", "))}</span>`; });
       return;
     }
     const whole = e.target.closest(".hp-whole");
@@ -1240,5 +1425,5 @@
   $("#backupBtn").addEventListener("click", openBackup);
 
   // ---------- старт ----------
-  openDB().then((d) => { db = d; return loadAll(); }).then(migrateLessons).then(() => { refreshUserWords(); return mergeRootDuplicates(); }).then(route).catch((e) => { app.innerHTML = `<p>Ошибка хранилища: ${esc(e.message)}</p>`; });
+  openDB().then((d) => { db = d; return loadAll(); }).then(migrateLessons).then(migrateUserWords).then(() => { refreshUserWords(); return mergeRootDuplicates(); }).then(route).catch((e) => { app.innerHTML = `<p>Ошибка хранилища: ${esc(e.message)}</p>`; });
 })();

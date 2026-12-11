@@ -290,3 +290,17 @@ mark.mine-hl { background: var(--accent-soft); color: inherit; border-radius: 2p
 .root-check { margin: 2px 0; }
 
 .add-title { margin: 16px 0 8px; padding-top: 12px; border-top: 1px dashed var(--line); font-size: 14px; font-weight: 500; color: var(--muted); }
+
+/* ---------- примеры и карточки фраз ---------- */
+.hp-lemma { font-size: 13px; margin-top: 4px; color: var(--ink); }
+.hp-lemma .he { font-size: 15px; }
+.ex-item .item-text { font-size: 22px; }
+.card-he.phrase { font-size: 30px; }
+.card-ru.phrase { font-size: 22px; }
+.card-kind { position: absolute; top: 14px; left: 14px; font-size: 12px; color: var(--terra); background: var(--terra-soft); padding: 2px 8px; border-radius: 4px; }
+.card-words { margin-top: 10px; display: flex; gap: 6px; justify-content: center; align-items: center; flex-wrap: wrap; font-size: 13px; color: var(--muted); }
+.card-exs { margin-top: 12px; text-align: right; border-top: 1px dashed var(--line); padding-top: 10px; }
+.card-exs > div { margin: 4px 0; }
+.card-exs .he { font-size: 20px; }
+.ex-form input { font-size: 16px; }
+.ex-form .he-input { font-size: 20px; }
