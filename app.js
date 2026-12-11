@@ -44,7 +44,7 @@
   // ---------- модель ----------
   const LESSONS = (window.LESSONS || []).map((l) => ({
     ...l,
-    words: l.words.map((w) => ({ ...w, lessonId: l.id, key: `w:${l.id}:${w.he}`, forms: splitForms(w.he) })),
+    words: l.words.map((w) => ({ ...w, lessonId: l.id, key: `w:${w.from || l.id}:${w.he}`, forms: splitForms(w.he) })),
   }));
   const WORDS = LESSONS.flatMap((l) => l.words);
   const lessonKey = (id) => `l:${id}`;
@@ -83,17 +83,29 @@
     tx.oncomplete = res; tx.onerror = () => rej(tx.error);
   });
   // ---------- свои слова (добавленные из подсказок) ----------
-  const USER_KEY = "userwords", MINE = "mine";
+  const USER_KEY = "userwords", MINE = "mine", LOOSE = "misc"; // LOOSE — урок «Мои слова»
   const userList = () => cache.get(USER_KEY)?.list || [];
   const mineKey = (w) => `w:${MINE}:${w.he}|${w.ru}`;
   const inDict = (e) => userList().some((w) => w.he === e.he && w.ru === e.ru);
+  // добавленные в приложении слова живут в «Моих словах» вместе со словами из data.js; новые — сверху
+  const wDate = (w) => (typeof w.date === "number" ? w.date : Date.parse(w.date || 0) || 0);
   function refreshUserWords() {
-    const i = LESSONS.findIndex((l) => l.id === MINE); if (i >= 0) LESSONS.splice(i, 1);
-    for (let j = WORDS.length - 1; j >= 0; j--) if (WORDS[j].lessonId === MINE) WORDS.splice(j, 1);
-    const list = userList(); if (!list.length) return;
-    const l = { id: MINE, title: "Мои слова (добавленные)", date: "9999", materials: [], links: [],
-      words: list.map((w) => ({ ...w, lessonId: MINE, key: mineKey(w), forms: splitForms(w.he) })) };
-    LESSONS.push(l); WORDS.push(...l.words);
+    const l = LESSONS.find((x) => x.id === LOOSE); if (!l) return;
+    for (let j = WORDS.length - 1; j >= 0; j--) if (WORDS[j].mine) WORDS.splice(j, 1);
+    const added = userList().map((w) => ({ ...w, mine: true, lessonId: LOOSE, key: mineKey(w), forms: splitForms(w.he) }));
+    l.words = [...l.words.filter((w) => !w.mine), ...added].sort((a, b) => wDate(b) - wDate(a));
+    WORDS.push(...added);
+  }
+  // уроки «Streetwise…» и «Разное» слились в «Мои слова»: переносим материалы/ссылки/записи уроков
+  async function migrateLessons() {
+    for (const old of ["l:streetwise-charge", "l:mine"]) {
+      if (!cache.has(old)) continue;
+      const o = get(old);
+      await update(lessonKey(LOOSE), (v) => {
+        for (const f of ["recordings", "sentences", "links", "materials"]) v[f] = [...(v[f] || []), ...(o[f] || [])];
+      });
+      await del(old);
+    }
   }
   async function addUserWord(e, source) {
     if (inDict(e)) return;
@@ -110,7 +122,9 @@
     tx.oncomplete = res; tx.onerror = () => rej(tx.error);
   });
   // слово в практике: по умолчанию — все невыученные
-  const inPractice = (key) => { const v = get(key); return v.practice ?? !v.learned; };
+  // по умолчанию в практике только слова уроков (их учат к определённому дню), не «Мои слова»
+  const isLoose = (key) => findWord(key)?.lessonId === LOOSE;
+  const inPractice = (key) => { const v = get(key); return v.practice ?? (!v.learned && !isLoose(key)); };
   const setPractice = (key, on) => update(key, (v) => { v.practice = on; if (on) v.learned = false; });
   const setLearned = (key, on) => update(key, (v) => { v.learned = on; v.practice = !on; });
   const update = async (key, fn) => { const v = structuredClone ? { ...get(key) } : get(key); fn(v); await put(key, v); return v; };
@@ -279,6 +293,13 @@
   // ---------- словарь ----------
   const ui = { filter: localStorage.getItem("filter") || "all", q: "", hideRu: localStorage.getItem("hideRu") === "1" };
 
+  // свёрнутые разделы: по умолчанию открыты «Мои слова» и самый свежий урок, остальное свёрнуто; выбор запоминается
+  const folds = JSON.parse(localStorage.getItem("folds") || "{}");
+  function isClosed(l, lessons) {
+    if (l.id in folds) return folds[l.id];
+    const firstDated = lessons.find((x) => !x.loose);
+    return !(l.loose || l === firstDated);
+  }
   function renderDictionary() {
     const q = ui.q.trim().toLowerCase();
     const lessons = [...LESSONS].sort((a, b) => (b.date || "").localeCompare(a.date || ""));
@@ -304,17 +325,19 @@
       });
       if (!words.length && (q || ui.filter !== "all")) continue;
       const ls = get(lessonKey(l.id));
+      const closed = isClosed(l, lessons) && !q;
       const extras = (l.materials?.length || 0) + ls.materials.length + (l.links?.length || 0) + ls.links.length;
       html += `
-        <section class="lesson ${ui.hideRu ? "hide-ru" : ""}">
+        <section class="lesson ${ui.hideRu ? "hide-ru" : ""} ${closed ? "closed" : ""}">
           <div class="lesson-head">
-            <h2><button class="tg-btn tg-prac all-toggle ${l.words.filter((w) => !get(w.key).learned).every((w) => inPractice(w.key)) ? "on" : ""}" data-lesson="${esc(l.id)}" title="Все невыученные слова урока — в практику / убрать">${ICON.practice}</button><a href="#/l/${encodeURIComponent(l.id)}">${esc(l.title)}</a></h2>
+            <h2><button class="fold" data-fold="${esc(l.id)}" title="${closed ? "Развернуть" : "Свернуть"}" aria-expanded="${!closed}">${ICON.next}</button>${l.loose ? "" : `<button class="tg-btn tg-prac all-toggle ${l.words.filter((w) => !get(w.key).learned).every((w) => inPractice(w.key)) ? "on" : ""}" data-lesson="${esc(l.id)}" title="Все невыученные слова урока — в практику / убрать">${ICON.practice}</button>`}<a href="#/l/${encodeURIComponent(l.id)}">${esc(l.title)}</a></h2>
             <div class="progress">
               ${exercisesFor(l.id).map((e) => `<a href="#/p/${encodeURIComponent(e.id)}" class="badge prac">📝 ${esc(e.title)}</a>`).join("")}
               ${extras ? `<a href="#/l/${encodeURIComponent(l.id)}" class="badge">📎 материалы: ${extras}</a>` : `<a href="#/l/${encodeURIComponent(l.id)}" class="badge">+ материалы урока</a>`}
               <span class="bar"><i style="width:${(done / l.words.length) * 100}%"></i></span>${done}/${l.words.length}
             </div>
           </div>
+          <div class="rows">
           ${words.map((w) => {
             const s = get(w.key);
             const n = s.recordings.length + s.sentences.length;
@@ -329,6 +352,7 @@
               </div>
             </div>`;
           }).join("")}
+          </div>
         </section>`;
     }
     app.innerHTML = html;
@@ -343,6 +367,11 @@
       renderDictionary();
     }));
     bindToggles(app, renderDictionary);
+    app.querySelectorAll("[data-fold]").forEach((b) => b.addEventListener("click", () => {
+      const sec = b.closest(".lesson"), closed = !sec.classList.contains("closed");
+      sec.classList.toggle("closed", closed); b.setAttribute("aria-expanded", !closed); b.title = closed ? "Развернуть" : "Свернуть";
+      folds[b.dataset.fold] = closed; localStorage.setItem("folds", JSON.stringify(folds));
+    }));
     app.querySelectorAll(".row").forEach((row) => {
       const key = row.dataset.key, w = findWord(key);
       row.querySelector(".say").addEventListener("click", () => speak(w.forms.join(", ")));
@@ -408,7 +437,7 @@
           <div class="ru">${esc(word.ru)}</div>
           ${word.tr ? `<div class="tr">${esc(word.tr)}</div>` : ""}
           ${word.note ? `<div class="note">${esc(word.note)}</div>` : ""}
-          <div class="item-meta" style="margin-top:8px">${word.lessonId === MINE ? `${word.source ? `Добавлено из: ${esc(word.source)} · ` : ""}<button class="icon danger" id="mineDel">Удалить из словаря</button> · ` : ""}${fixLink(word, lesson.title)}</div>
+          <div class="item-meta" style="margin-top:8px">${word.source ? `Откуда: ${esc(word.source)} · ` : ""}${word.mine ? `<button class="icon danger" id="mineDel">Удалить из словаря</button> · ` : ""}${fixLink(word, lesson.title)}</div>
           <div class="pager">
             <span>${prev ? `<a href="#/w/${encodeURIComponent(prev.key)}">← <span class="he">${esc(prev.forms[0])}</span></a>` : ""}</span>
             <a href="#/l/${encodeURIComponent(lesson.id)}">${esc(lesson.title)}</a>
@@ -492,7 +521,7 @@
 
     // --- обработчики ---
     app.querySelectorAll("[data-say]").forEach((el) => el.addEventListener("click", (e) => { e.preventDefault(); speak(el.dataset.say); }));
-    if (word && word.lessonId === MINE) $("#mineDel").addEventListener("click", async () => {
+    if (word && word.mine) $("#mineDel").addEventListener("click", async () => {
       if (!(await ask("Удалить слово из словаря вместе с записями к нему?"))) return;
       await removeUserWord(key); location.hash = "#/";
     });
@@ -1005,5 +1034,5 @@
   });
 
   // ---------- старт ----------
-  openDB().then((d) => { db = d; return loadAll(); }).then(() => { refreshUserWords(); route(); }).catch((e) => { app.innerHTML = `<p>Ошибка хранилища: ${esc(e.message)}</p>`; });
+  openDB().then((d) => { db = d; return loadAll(); }).then(migrateLessons).then(() => { refreshUserWords(); route(); }).catch((e) => { app.innerHTML = `<p>Ошибка хранилища: ${esc(e.message)}</p>`; });
 })();
