@@ -230,3 +230,12 @@ button.danger-bg { background: var(--warn); border-color: var(--warn); }
 
 .hp-add { margin-top: 6px; font-size: 13px; padding: 4px 10px; color: var(--accent); border-color: #cfe2d8; background: var(--accent-soft); }
 .hp-added { display: inline-block; margin-top: 6px; font-size: 13px; color: var(--accent); }
+
+.add-form input { font-size: 16px; }
+.add-form .he-input { font-size: 20px; }
+.hp-phrase { margin-top: 8px; width: 100%; }
+.hp-phrase-box { margin-top: 8px; }
+.hp-actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.fix-link { font-size: 13px; color: var(--muted); text-decoration: none; }
+.fix-link:hover { color: var(--warn); text-decoration: underline; }
+.card-fix { margin-top: 8px; }

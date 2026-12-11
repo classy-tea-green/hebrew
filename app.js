@@ -225,6 +225,33 @@
   }
   window.addEventListener("hashchange", () => { route(); window.scrollTo(0, 0); });
 
+  // ---------- форма добавления слова/фразы и ссылка «правка» ----------
+  function addFormHtml(pre = {}, warn = "") {
+    return `<div class="add-form stack">
+      ${warn ? `<div class="hp-note">${esc(warn)}</div>` : ""}
+      <input type="text" class="he-input af-he" dir="rtl" placeholder="Иврит" value="${esc(pre.he || "")}">
+      <input type="text" class="af-ru" placeholder="Перевод" value="${esc(pre.ru || "")}">
+      <input type="text" class="af-tr" placeholder="Произношение (русскими буквами)" value="${esc(pre.tr || "")}">
+      <input type="text" class="af-note" placeholder="Заметка (необязательно)" value="${esc(pre.note || "")}">
+      <div><button class="primary af-save">Добавить в «Мои слова»</button></div>
+    </div>`;
+  }
+  function bindAddForm(form, source, done) {
+    form.querySelector(".af-save").addEventListener("click", async () => {
+      const v = (c) => form.querySelector(c).value.trim();
+      const e = { he: v(".af-he"), ru: v(".af-ru"), tr: v(".af-tr"), note: v(".af-note") };
+      if (!e.he || !e.ru) return toast("Нужны иврит и перевод");
+      if (inDict(e)) return toast("Это уже есть в словаре");
+      await addUserWord(e, source); toast("Добавлено в словарь"); done && done();
+    });
+  }
+  const REPO = "classy-tea-green/hebrew";
+  function fixUrl(e, where) {
+    const body = `**Иврит:** ${e.he || ""}\n**Перевод в приложении:** ${e.ru || ""}\n**Произношение:** ${e.tr || ""}\n**Где:** ${where || ""}\n\n**Что исправить:**\n\n\n_(можно вставить скриншот из словаря — Cmd+V прямо сюда)_`;
+    return `https://github.com/${REPO}/issues/new?labels=${encodeURIComponent("правка")}&title=${encodeURIComponent("Правка: " + (e.he || e.ru || ""))}&body=${encodeURIComponent(body)}`;
+  }
+  const fixLink = (e, where, cls = "fix-link") => `<a class="${cls}" href="${esc(fixUrl(e, where))}" target="_blank" rel="noopener" title="Сообщить Claude об ошибке (откроется GitHub)">✎ правка</a>`;
+
   // ---------- иконки и кнопки «практиковать / выучено» ----------
   const svg = (body) => `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
   const ICON = {
@@ -256,6 +283,7 @@
     const q = ui.q.trim().toLowerCase();
     const lessons = [...LESSONS].sort((a, b) => (b.date || "").localeCompare(a.date || ""));
     let html = `
+      <details class="section add-word"><summary style="cursor:pointer"><strong>+ Добавить слово или фразу</strong></summary><div style="margin-top:10px">${addFormHtml()}</div></details>
       <div class="toolbar">
         <input type="text" id="search" placeholder="Поиск по слову или переводу…" value="${esc(ui.q)}">
         <div class="seg">
@@ -305,6 +333,7 @@
     }
     app.innerHTML = html;
 
+    const af = app.querySelector(".add-word .add-form"); if (af) bindAddForm(af, "добавлено вручную", renderDictionary);
     $("#search").addEventListener("input", (e) => { ui.q = e.target.value; const pos = e.target.selectionStart; renderDictionary(); const s = $("#search"); s.focus(); s.setSelectionRange(pos, pos); });
     app.querySelectorAll("[data-filter]").forEach((b) => b.addEventListener("click", () => { ui.filter = b.dataset.filter; localStorage.setItem("filter", ui.filter); renderDictionary(); }));
     $("#hideRu").addEventListener("change", (e) => { ui.hideRu = e.target.checked; localStorage.setItem("hideRu", ui.hideRu ? "1" : ""); renderDictionary(); });
@@ -379,7 +408,7 @@
           <div class="ru">${esc(word.ru)}</div>
           ${word.tr ? `<div class="tr">${esc(word.tr)}</div>` : ""}
           ${word.note ? `<div class="note">${esc(word.note)}</div>` : ""}
-          ${word.lessonId === MINE ? `<div class="item-meta" style="margin-top:8px">${word.source ? `Добавлено из: ${esc(word.source)} · ` : ""}<button class="icon danger" id="mineDel">Удалить из словаря</button></div>` : ""}
+          <div class="item-meta" style="margin-top:8px">${word.lessonId === MINE ? `${word.source ? `Добавлено из: ${esc(word.source)} · ` : ""}<button class="icon danger" id="mineDel">Удалить из словаря</button> · ` : ""}${fixLink(word, lesson.title)}</div>
           <div class="pager">
             <span>${prev ? `<a href="#/w/${encodeURIComponent(prev.key)}">← <span class="he">${esc(prev.forms[0])}</span></a>` : ""}</span>
             <a href="#/l/${encodeURIComponent(lesson.id)}">${esc(lesson.title)}</a>
@@ -595,6 +624,7 @@
       const back = `
         ${deck.dir === "he" ? ruSide : heSide}
         <div class="card-tr">${esc(w.tr || "")}</div>
+        <div class="card-fix">${fixLink(w, "карточки, " + (findLesson(w.lessonId)?.title || ""))}</div>
         ${w.note ? `<div class="note">${esc(w.note)}</div>` : ""}
         <button class="icon say-card" title="Послушать ещё раз">🔊</button>`;
       app.innerHTML = head + `
@@ -611,7 +641,7 @@
           <button id="cNext" class="nav-btn primary" title="Следующая карточка (→)"><span>Дальше</span>${ICON.next}</button>
         </div>`;
       const flip = () => { deck.flipped = !deck.flipped; renderCards(); if (deck.flipped) speak(w.forms.join(", ")); };
-      $("#card").addEventListener("click", (e) => { if (e.target.closest(".say-card")) return; flip(); });
+      $("#card").addEventListener("click", (e) => { if (e.target.closest(".say-card, a")) return; flip(); });
       app.querySelector(".say-card")?.addEventListener("click", () => speak(w.forms.join(", ")));
       $("#cLearned").addEventListener("click", async () => { deck.hist.push({ key: w.key, learned: true }); await setLearned(w.key, true); deck.order.shift(); deck.learned++; deck.flipped = false; toast("Выучено ✓"); renderCards(); });
       $("#cNext").addEventListener("click", next);
@@ -657,7 +687,7 @@
   pop.className = "hint-pop"; pop.hidden = true; document.body.appendChild(pop);
   const hideHint = () => (pop.hidden = true);
   const gtLink = (t) => `https://translate.google.com/?sl=ru&tl=iw&text=${encodeURIComponent(t)}`;
-  let popEntries = [], popSource = "";
+  let popEntries = [], popSource = "", popPhrase = null;
   const addBtn = (e) => { const i = popEntries.push(e) - 1; return inDict(e)
     ? `<span class="hp-added">✓ в словаре</span>`
     : `<button class="hp-add" data-add="${i}" title="Добавить в «Мои слова»">+ в словарь</button>`; };
@@ -668,13 +698,13 @@
         <div class="hp-he"><span class="he">${esc(e.he)}</span> <button class="icon" data-hsay="${esc(e.he)}" title="Послушать">🔊</button></div>
         <div class="hp-tr">${esc(e.tr)}</div>
         ${e.note ? `<div class="hp-note">${esc(e.note)}</div>` : ""}
-        ${addBtn(e)}
+        <div class="hp-actions">${addBtn(e)} ${fixLink(e, popSource, "fix-link hp-fix")}</div>
       </div>`;
   const sentRow = (sn) => `
       <div class="hp-row hp-sent">
         <div class="hp-he"><span class="he">${esc(sn.he)}</span> <button class="icon" data-hsay="${esc(sn.he)}" title="Послушать">🔊</button></div>
         <div class="hp-tr">${esc(sn.tr)}</div>
-        ${addBtn({ ru: sn.ru.replace(/[А-ЯЁ]{2,}/g, (m) => m.toLowerCase()), he: sn.he, tr: sn.tr, note: "предложение" })}
+        <div class="hp-actions">${addBtn({ ru: sn.ru.replace(/[А-ЯЁ]{2,}/g, (m) => m.toLowerCase()), he: sn.he, tr: sn.tr, note: "предложение" })} ${fixLink({ ru: sn.ru, he: sn.he, tr: sn.tr }, popSource, "fix-link hp-fix")}</div>
       </div>`;
   function showHint(sel) {
     const box = sel.anchorNode && (sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentElement).closest(".ex-text");
@@ -696,6 +726,12 @@
       } else {
         const parts = lookup(h, text);
         html = parts.map(hintRow).join("");
+        // несколько слов — можно добавить всю фразу целиком (с проверкой)
+        if (parts.length > 1) {
+          const known = parts.filter((p) => !p.missing);
+          popPhrase = { ru: text.replace(/\s+/g, " ").replace(/[А-ЯЁ]{2,}/g, (m) => m.toLowerCase()), he: known.map((p) => p.he).join(" "), tr: known.map((p) => p.tr).join(" ") };
+          html += `<button class="hp-phrase">+ вся фраза в словарь</button><div class="hp-phrase-box" hidden></div>`;
+        }
         if (parts.some((p) => p.missing)) html += `<a class="hp-link" href="${gtLink(text)}" target="_blank" rel="noopener">Google Переводчик →</a>`;
         if (sent) html += `<button class="hp-whole">Всё предложение ↓</button><div class="hp-sent-box" hidden>${sentRow(sent)}</div>`;
       }
@@ -716,6 +752,14 @@
       addUserWord(popEntries[+add.dataset.add], popSource).then(() => {
         add.outerHTML = `<span class="hp-added">✓ добавлено в «Мои слова»</span>`; toast("Добавлено в словарь");
       });
+      return;
+    }
+    const ph = e.target.closest(".hp-phrase");
+    if (ph) {
+      ph.remove();
+      const box = pop.querySelector(".hp-phrase-box"); box.hidden = false;
+      box.innerHTML = addFormHtml(popPhrase, "Иврит собран из отдельных слов — проверь порядок и окончания (на иврите прилагательное идёт после существительного).");
+      bindAddForm(box.querySelector(".add-form"), popSource, () => (box.innerHTML = `<span class="hp-added">✓ фраза добавлена в «Мои слова»</span>`));
       return;
     }
     const whole = e.target.closest(".hp-whole");
