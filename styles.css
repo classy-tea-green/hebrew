@@ -182,3 +182,19 @@ a.btn.primary { background: var(--accent); color: #fff; border-color: var(--acce
 .modal-box p { margin: 0 0 14px; }
 button.danger-bg { background: var(--warn); border-color: var(--warn); }
 .sandbox #exportBtn { display: none; }
+
+/* ---------- подсказки при выделении ---------- */
+.ex-text { user-select: text; }
+.hint-tip { margin: 14px 0 0; font-size: 14px; }
+.hint-pop { position: absolute; z-index: 40; background: var(--card); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 10px 30px rgba(0,0,0,.15); padding: 12px 14px 10px; max-height: 60vh; overflow: auto; }
+.hp-close { position: absolute; top: 6px; right: 6px; border: 0; background: transparent; color: var(--muted); }
+.hp-row { padding: 6px 0; border-bottom: 1px dashed var(--line); }
+.hp-row:last-of-type { border-bottom: 0; }
+.hp-ru { font-size: 13px; color: var(--muted); padding-right: 24px; }
+.hp-he { display: flex; justify-content: flex-end; align-items: center; gap: 6px; font-family: var(--he-font); font-size: 24px; direction: rtl; }
+.hp-sent .hp-he { font-size: 20px; }
+.hp-tr { color: var(--accent); font-size: 15px; }
+.hp-note { font-size: 13px; color: var(--muted); margin-top: 2px; }
+.hp-miss { font-size: 14px; }
+.hp-whole { margin-top: 8px; width: 100%; }
+.hp-link { display: inline-block; margin-top: 6px; font-size: 13px; }

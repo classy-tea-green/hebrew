@@ -189,7 +189,7 @@
   // ---------- роутинг ----------
   const app = $("#app");
   function route() {
-    stopRecording(); clearInterval(fragTimer); players.clear(); document.onkeydown = null;
+    stopRecording(); clearInterval(fragTimer); hideHint(); players.clear(); document.onkeydown = null;
     if ("speechSynthesis" in window) speechSynthesis.cancel();
     const h = decodeURIComponent(location.hash.slice(1) || "/");
     const isPrac = h.startsWith("/practice") || h.startsWith("/p/") || h === "/cards";
@@ -308,7 +308,10 @@
               ${ex.own ? `<button class="icon danger" id="exDel" title="Удалить задание">✕</button>` : ""}
             </div>
           </div>
-          <div class="material-body ${isHebrew(ex.text) ? "rtl" : ""}">${highlight(ex.text, hlForms)}</div>
+          <p class="hint hint-tip">💡 Не знаешь слово? Выдели его (или целую фразу) — появится подсказка на иврите с произношением.</p>
+          ${HINTS[ex.id]
+            ? `<div class="material-body ex-text" data-ex="${esc(ex.id)}">${HINTS[ex.id].sentences.map((par) => par.map((sn) => `<span class="sent" data-s="${esc(sn[0])}">${esc(sn[0])}</span>`).join(" ")).join("\n\n")}</div>`
+            : `<div class="material-body ex-text ${isHebrew(ex.text) ? "rtl" : ""}" data-ex="${esc(ex.id)}">${highlight(ex.text, hlForms)}</div>`}
           ${ex.answer ? `
           <details class="item answer">
             <summary class="item-head" style="cursor:pointer"><strong>Ответ для самопроверки — открой после своего перевода</strong>
@@ -561,6 +564,93 @@
     $("#cardLesson").addEventListener("change", (e) => { deck.lesson = e.target.value; localStorage.setItem("cardLesson", deck.lesson); startDeck(); renderCards(); });
     app.querySelectorAll("[data-dir]").forEach((b) => b.addEventListener("click", () => { deck.dir = b.dataset.dir; localStorage.setItem("cardDir", deck.dir); deck.flipped = false; renderCards(); }));
   }
+
+  // ---------- подсказки при выделении ----------
+  const HINTS = window.HINTS || {};
+  const norm = (t) => t.toLowerCase().replace(/ё/g, "е").replace(/[«»"“”„.,:;!?()—–]/g, " ").replace(/\s+/g, " ").trim();
+  const glossaryFor = (exId) => {
+    const h = HINTS[exId]; if (!h) return null;
+    if (!h._map) {
+      h._map = new Map();
+      for (const [keys, he, tr, note] of h.glossary) for (const k of keys.split("|")) h._map.set(norm(k), { ru: k, he, tr, note });
+      h._sent = new Map(h.sentences.flat().map(([ru, he, tr]) => [norm(ru), { ru, he, tr }]));
+    }
+    return h;
+  };
+  // разбить выделение на известные фразы/слова (сначала самые длинные)
+  function lookup(h, text) {
+    const words = norm(text).split(" ").filter(Boolean), out = [];
+    for (let i = 0; i < words.length;) {
+      let hit = null, len = 0;
+      for (let n = Math.min(5, words.length - i); n >= 1 && !hit; n--) {
+        const e = h._map.get(words.slice(i, i + n).join(" "));
+        if (e) { hit = e; len = n; }
+      }
+      if (hit) { out.push(hit); i += len; } else { out.push({ ru: words[i], missing: true }); i++; }
+    }
+    return out;
+  }
+  const pop = document.createElement("div");
+  pop.className = "hint-pop"; pop.hidden = true; document.body.appendChild(pop);
+  const hideHint = () => (pop.hidden = true);
+  const gtLink = (t) => `https://translate.google.com/?sl=ru&tl=iw&text=${encodeURIComponent(t)}`;
+  const hintRow = (e) => e.missing
+    ? `<div class="hp-row hp-miss"><span>${esc(e.ru)}</span> <span class="item-meta">— нет в подсказках</span></div>`
+    : `<div class="hp-row">
+        <div class="hp-ru">${esc(e.ru)}</div>
+        <div class="hp-he"><span class="he">${esc(e.he)}</span> <button class="icon" data-hsay="${esc(e.he)}" title="Послушать">🔊</button></div>
+        <div class="hp-tr">${esc(e.tr)}</div>
+        ${e.note ? `<div class="hp-note">${esc(e.note)}</div>` : ""}
+      </div>`;
+  const sentRow = (sn) => `
+      <div class="hp-row hp-sent">
+        <div class="hp-he"><span class="he">${esc(sn.he)}</span> <button class="icon" data-hsay="${esc(sn.he)}" title="Послушать">🔊</button></div>
+        <div class="hp-tr">${esc(sn.tr)}</div>
+      </div>`;
+  function showHint(sel) {
+    const box = sel.anchorNode && (sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentElement).closest(".ex-text");
+    const text = sel.toString().trim();
+    if (!box || !text || !box.contains(sel.focusNode)) return;
+    const h = glossaryFor(box.dataset.ex);
+    const sentEl = (sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentElement).closest(".sent");
+    const sent = h && sentEl ? h._sent.get(norm(sentEl.dataset.s)) : null;
+    let html;
+    if (!h) {
+      html = `<div class="hp-row"><div class="hp-ru">${esc(text)}</div><div class="item-meta">Для этого текста подсказок пока нет — пришли его Claude, и он добавит.</div>
+        <a href="${gtLink(text)}" target="_blank" rel="noopener">Открыть в Google Переводчике →</a></div>`;
+    } else {
+      // выделено целое предложение (или несколько) — показываем перевод предложений
+      const whole = [...box.querySelectorAll(".sent")].filter((el) => sel.containsNode(el, true) && (sel.containsNode(el, false) || norm(text).includes(norm(el.dataset.s))));
+      if (whole.length) {
+        html = whole.map((el) => sentRow(h._sent.get(norm(el.dataset.s)))).join("");
+      } else {
+        const parts = lookup(h, text);
+        html = parts.map(hintRow).join("");
+        if (parts.some((p) => p.missing)) html += `<a class="hp-link" href="${gtLink(text)}" target="_blank" rel="noopener">Google Переводчик →</a>`;
+        if (sent) html += `<button class="hp-whole">Всё предложение ↓</button><div class="hp-sent-box" hidden>${sentRow(sent)}</div>`;
+      }
+    }
+    pop.innerHTML = `<button class="icon hp-close" title="Закрыть">✕</button>${html}`;
+    pop.hidden = false;
+    const r = sel.getRangeAt(0).getBoundingClientRect();
+    const w = Math.min(360, window.innerWidth - 16);
+    pop.style.width = w + "px";
+    pop.style.left = Math.max(8, Math.min(r.left + window.scrollX, window.scrollX + window.innerWidth - w - 8)) + "px";
+    pop.style.top = r.bottom + window.scrollY + 10 + "px";
+  }
+  pop.addEventListener("click", (e) => {
+    const say = e.target.closest("[data-hsay]"); if (say) return speak(say.dataset.hsay);
+    if (e.target.closest(".hp-close")) return hideHint();
+    const whole = e.target.closest(".hp-whole");
+    if (whole) { whole.remove(); pop.querySelector(".hp-sent-box").hidden = false; }
+  });
+  document.addEventListener("mousedown", (e) => { if (!pop.hidden && !pop.contains(e.target)) hideHint(); });
+  document.addEventListener("touchstart", (e) => { if (!pop.hidden && !pop.contains(e.target)) hideHint(); }, { passive: true });
+  let selTimer;
+  document.addEventListener("selectionchange", () => {
+    clearTimeout(selTimer);
+    selTimer = setTimeout(() => { const sel = getSelection(); if (sel.rangeCount && !sel.isCollapsed) showHint(sel); }, 350);
+  });
 
   // ---------- раздел «Практика» ----------
   const LEVELS = ["Алеф", "Бет", "Гимель", "Далет", "Хей"];
