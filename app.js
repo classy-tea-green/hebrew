@@ -795,6 +795,20 @@
     deck.active = deck.order.length > 0; deck.learned = 0; deck.seen = 0; deck.flipped = false; deck.hist = [];
   }
   // слово уходит назад в колоду — в случайное место, но не сразу следующим
+  // колода сохраняется — после обновления страницы или возврата со страницы слова открыта та же карточка
+  const DECK_LS = "deckState";
+  const saveDeck = () => localStorage.setItem(DECK_LS, JSON.stringify({ order: deck.order, learned: deck.learned, seen: deck.seen, hist: deck.hist.slice(-50), flipped: deck.flipped, mode: deck.mode, lesson: deck.lesson }));
+  function restoreDeck() {
+    try {
+      const d = JSON.parse(localStorage.getItem(DECK_LS) || "null");
+      if (!d || d.mode !== deck.mode || d.lesson !== deck.lesson) return false;
+      const ok = (k) => (k.startsWith("x:") ? exList().some((y) => y.id === k.slice(2) && !y.learned) : !!findWord(k) && inPractice(k));
+      const order = (d.order || []).filter(ok);
+      if (!order.length) return false;
+      Object.assign(deck, { order, learned: d.learned || 0, seen: d.seen || 0, hist: (d.hist || []).filter((h) => h.learned || ok(h.key)), flipped: !!d.flipped, active: true });
+      return true;
+    } catch { return false; }
+  }
   function putBack() {
     const k = deck.order.shift();
     const n = deck.order.length;
@@ -811,7 +825,9 @@
     deck.flipped = false; renderCards();
   }
   function renderCards() {
-    if (!deck.active || !deck.order.length) startDeck();
+    if (!deck.active && !restoreDeck()) startDeck();
+    if (!deck.order.length) startDeck();
+    saveDeck();
     const cur = deck.order[0];
     const x = cur && cur.startsWith("x:") ? exList().find((y) => y.id === cur.slice(2)) : null;
     const w = x ? null : cur && findWord(cur);
@@ -828,6 +844,7 @@
           <button data-dir="ru" class="${deck.dir === "ru" ? "on" : ""}">перевод → иврит</button>
         </div>
         <span class="item-meta">в колоде: ${deck.order.length} · выучено за сессию: ${deck.learned}</span>
+        <button class="icon" id="cRestart" title="Перемешать колоду заново (добавятся новые слова в практике)">↻ заново</button>
       </div>`;
     if (!w && !x) {
       app.innerHTML = head + `<div class="section" style="text-align:center;padding:40px">
@@ -876,7 +893,7 @@
       });
       $("#cNext").addEventListener("click", next);
       $("#cPrev").addEventListener("click", prev);
-      $("#cMore").addEventListener("click", () => { if (w) update(w.key, (v) => (v.hard = (v.hard || 0) + 1)); deck.hist.push({ key: cur }); putBack(); });
+      $("#cMore").addEventListener("click", () => { if (w) update(w.key, (v) => (v.hard = (v.hard || 0) + 1)); deck.flipped = false; saveDeck(); });
       document.onkeydown = (e) => {
         if (e.target.matches("input,textarea,select")) return;
         if (e.code === "Space") { e.preventDefault(); flip(); }
@@ -884,6 +901,7 @@
         if (e.key === "ArrowLeft") prev();
       };
     }
+    $("#cRestart")?.addEventListener("click", () => { startDeck(); renderCards(); });
     app.querySelectorAll("[data-mode]").forEach((b) => b.addEventListener("click", () => { deck.mode = b.dataset.mode; localStorage.setItem("cardMode", deck.mode); startDeck(); renderCards(); }));
     $("#cardLesson").addEventListener("change", (e) => { deck.lesson = e.target.value; localStorage.setItem("cardLesson", deck.lesson); startDeck(); renderCards(); });
     app.querySelectorAll("[data-dir]").forEach((b) => b.addEventListener("click", () => { deck.dir = b.dataset.dir; localStorage.setItem("cardDir", deck.dir); deck.flipped = false; renderCards(); }));
