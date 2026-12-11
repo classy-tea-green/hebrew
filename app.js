@@ -89,7 +89,18 @@
   const USER_KEY = "userwords", MINE = "mine", LOOSE = "misc"; // LOOSE — урок «Мои слова»
   const userList = () => cache.get(USER_KEY)?.list || [];
   const mineKey = (w) => `w:${MINE}:${w.he}|${w.ru}`;
-  const inDict = (e) => userList().some((w) => w.he === e.he && w.ru === e.ru);
+  // слово уже есть в словаре: среди добавленных или любая его форма совпадает с формой слова из уроков
+  const bareHe = (t) => t.replace(/[\u0591-\u05C7]/g, "").trim();
+  const heForms = (he) => he.split(/\s*[-–—\/]\s*/).map(bareHe).filter((f) => f.length > 1 && !f.endsWith("..."));
+  function dictWord(e) {
+    const mine = WORDS.find((w) => w.mine && w.he === e.he && w.ru === e.ru); if (mine) return mine;
+    const fs = heForms(e.he || "");
+    // однословная форма может быть с приставкой: העמוק → עמוק, על החול → нет (это фраза, сравниваем целиком)
+    // приставку ל не снимаем: לנוח (отдохнуть) — не נוח (удобный)
+    const same = (x, f) => x === f || (!/\s/.test(x) && x.length > f.length && x.endsWith(f) && /^[והבמשכ]{1,3}$/.test(x.slice(0, x.length - f.length)));
+    return WORDS.find((w) => !w.mine && w.forms.some((f) => fs.some((x) => same(x, bareHe(f))))) || null;
+  }
+  const inDict = (e) => userList().some((w) => w.he === e.he && w.ru === e.ru) || !!dictWord(e);
   // добавленные в приложении слова живут в «Моих словах» вместе со словами из data.js; новые — сверху
   const wDate = (w) => (typeof w.date === "number" ? w.date : Date.parse(w.date || 0) || 0);
   function refreshUserWords() {
@@ -738,8 +749,8 @@
   const hideHint = () => (pop.hidden = true);
   const gtLink = (t) => `https://translate.google.com/?sl=ru&tl=iw&text=${encodeURIComponent(t)}`;
   let popEntries = [], popSource = "", popPhrase = null;
-  const addBtn = (e) => { const i = popEntries.push(e) - 1; return inDict(e)
-    ? `<span class="hp-added">✓ в словаре</span>`
+  const addBtn = (e) => { const i = popEntries.push(e) - 1; const dw = dictWord(e); return inDict(e)
+    ? (dw ? `<a class="hp-added" href="#/w/${encodeURIComponent(dw.key)}" title="${esc(findLesson(dw.lessonId)?.title || "")}">✓ в словаре →</a>` : `<span class="hp-added">✓ в словаре</span>`)
     : `<button class="hp-add" data-add="${i}" title="Добавить в «Мои слова»">+ в словарь</button>`; };
   const hintRow = (e) => e.missing
     ? `<div class="hp-row hp-miss"><span>${esc(e.ru)}</span> <span class="item-meta">— нет в подсказках</span></div>`
