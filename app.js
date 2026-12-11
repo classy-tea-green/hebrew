@@ -620,31 +620,6 @@
         <div class="add-title">+ Добавить пример</div>
         ${exFormHtml()}
       </div>` : ""}
-
-      <div class="section" id="recSection">
-        <h3>🎙 Запись голоса</h3>
-        <p class="hint">${word ? "Придумай предложение с этим словом, напиши его (по желанию) и запиши, как ты его произносишь." : ex ? "Запиши свой устный перевод — целиком или по кусочкам." : "Запиши что-нибудь по теме урока."}</p>
-        <div class="inline">
-          <input type="text" class="he-input" id="recText" dir="auto" placeholder="Предложение (необязательно)" style="flex:1 1 300px;width:auto">
-          ${LOCAL ? `<button class="rec" id="recBtn" data-label="⏺ Записать">⏺ Записать</button>` : `<label class="file-btn">⬆ Загрузить аудио<input type="file" id="recFile" accept="audio/*" hidden></label>`}
-        </div>
-        ${LOCAL ? "" : `<p class="hint" style="margin:8px 0 0">В артефакте браузер не даёт доступ к микрофону — записывай в локальной версии, а здесь можно загрузить готовый аудиофайл (например, из Диктофона).</p>`}
-        <div id="recList">${renderRecordings(s.recordings)}${word && inherited.recordings.length ? `<div class="empty" style="margin-top:14px">Записи урока:</div>${renderRecordings(inherited.recordings, true)}` : ""}</div>
-      </div>
-
-      <div class="section">
-        <h3>⌨️ Печатаю на иврите</h3>
-        <p class="hint">${ex ? "Напиши перевод письменно — можно послушать, как он звучит, и сохранить." : "Напечатай предложение — можно послушать, как оно звучит, и сохранить."}</p>
-        <textarea class="he-input" id="typeArea" dir="rtl" placeholder="כתבי כאן…"></textarea>
-        <div class="typed-check" id="typedCheck"></div>
-        <div class="inline" style="margin-top:8px">
-          <button id="typeSay">🔊 Послушать</button>
-          <button class="primary" id="typeSave">Сохранить предложение</button>
-          <button id="typeToRec" title="Перенести в поле записи">→ 🎙 записать его</button>
-        </div>
-        <div id="sentList">${renderSentences(s.sentences)}</div>
-      </div>
-
       <div class="section">
         <h3>🔗 Ссылки: песни, видео, подкасты</h3>
         <p class="hint">Для YouTube можно указать начало и конец отрывка — и сравнить его со своей записью.</p>
@@ -677,6 +652,31 @@
           <div><button class="primary" id="matAdd">Добавить материал</button></div>
         </div>
       </div>
+
+      <div class="section" id="recSection">
+        <h3>🎙 Запись голоса</h3>
+        <p class="hint">${word ? "Придумай предложение с этим словом, напиши его (по желанию) и запиши, как ты его произносишь." : ex ? "Запиши свой устный перевод — целиком или по кусочкам." : "Запиши что-нибудь по теме урока."}</p>
+        <div class="inline">
+          <input type="text" class="he-input" id="recText" dir="auto" placeholder="Предложение (необязательно)" style="flex:1 1 300px;width:auto">
+          ${LOCAL ? `<button class="rec" id="recBtn" data-label="⏺ Записать">⏺ Записать</button>` : `<label class="file-btn">⬆ Загрузить аудио<input type="file" id="recFile" accept="audio/*" hidden></label>`}
+        </div>
+        ${LOCAL ? "" : `<p class="hint" style="margin:8px 0 0">В артефакте браузер не даёт доступ к микрофону — записывай в локальной версии, а здесь можно загрузить готовый аудиофайл (например, из Диктофона).</p>`}
+        <div id="recList">${renderRecordings(s.recordings)}${word && inherited.recordings.length ? `<div class="empty" style="margin-top:14px">Записи урока:</div>${renderRecordings(inherited.recordings, true)}` : ""}</div>
+      </div>
+
+      <div class="section">
+        <h3>⌨️ Печатаю на иврите</h3>
+        <p class="hint">${ex ? "Напиши перевод письменно — можно послушать, как он звучит, и сохранить." : "Напечатай предложение — можно послушать, как оно звучит, и сохранить."}</p>
+        <textarea class="he-input" id="typeArea" dir="rtl" placeholder="כתבי כאן…"></textarea>
+        <div class="typed-check" id="typedCheck"></div>
+        <div class="inline" style="margin-top:8px">
+          <button id="typeSay">🔊 Послушать</button>
+          <button class="primary" id="typeSave">Сохранить предложение</button>
+          <button id="typeToRec" title="Перенести в поле записи">→ 🎙 записать его</button>
+        </div>
+        <div id="sentList">${renderSentences(s.sentences)}</div>
+      </div>
+
     `;
 
     // --- обработчики ---

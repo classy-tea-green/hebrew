@@ -304,3 +304,13 @@ mark.mine-hl { background: var(--accent-soft); color: inherit; border-radius: 2p
 .card-exs .he { font-size: 20px; }
 .ex-form input { font-size: 16px; }
 .ex-form .he-input { font-size: 20px; }
+
+/* компактные формы добавления на странице слова */
+.add-title ~ .stack, .add-title ~ .ex-form { gap: 6px; }
+.add-title ~ .stack input, .add-title ~ .stack textarea, .add-title ~ .ex-form input,
+.add-title ~ .stack select { font-size: 14px; padding: 5px 8px; }
+.add-title ~ .stack .he-input, .add-title ~ .ex-form .he-input { font-size: 17px; }
+.add-title ~ .stack textarea { min-height: 56px; }
+.add-title ~ .stack button, .add-title ~ .ex-form button { font-size: 14px; padding: 5px 12px; }
+.add-title ~ .stack .root-check { font-size: 13px; }
+.add-title { margin-top: 12px; font-size: 13px; }
