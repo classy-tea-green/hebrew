@@ -573,8 +573,6 @@
           </details>` : ""}
         </div>`;
     } else if (word) {
-      const idx = lesson.words.indexOf(word);
-      const prev = lesson.words[idx - 1], next = lesson.words[idx + 1];
       hero = `
         ${deck.active ? `<a class="back cards-back" href="#/cards">← Вернуться к карточкам</a> &nbsp; ` : ""}<a class="back" href="#/">← Словарь</a>
         <div class="hero">
@@ -589,11 +587,6 @@
           ${root || pealim ? `<div class="sibs">${root ? `<span class="item-meta">Корень <bdi dir="rtl" class="he-inline">${esc(root)}</bdi>${sibs.length ? " · однокоренные:" : " · других слов с этим корнем пока нет"}</span>
             ${sibs.map((x) => `<a class="form-chip sib" href="#/w/${encodeURIComponent(x.key)}" title="${esc(x.ru)}">${esc(x.forms[0])}</a>`).join("")}` : ""}
             ${pealim ? `<a class="pealim-link" href="${pealim}" target="_blank" rel="noopener" title="Спряжения и формы слова в словаре Pealim">Все формы на Pealim ↗</a>` : ""}</div>` : ""}
-          <div class="pager">
-            <span>${prev ? `<a href="#/w/${encodeURIComponent(prev.key)}">← <span class="he">${esc(prev.forms[0])}</span></a>` : ""}</span>
-            <a href="#/l/${encodeURIComponent(lesson.id)}">${esc(lesson.title)}</a>
-            <span>${next ? `<a href="#/w/${encodeURIComponent(next.key)}"><span class="he">${esc(next.forms[0])}</span> →</a>` : ""}</span>
-          </div>
         </div>`;
     } else {
       hero = `
