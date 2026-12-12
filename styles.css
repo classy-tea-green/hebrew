@@ -314,3 +314,5 @@ mark.mine-hl { background: var(--accent-soft); color: inherit; border-radius: 2p
 .add-title ~ .stack button, .add-title ~ .ex-form button { font-size: 14px; padding: 5px 12px; }
 .add-title ~ .stack .root-check { font-size: 13px; }
 .add-title { margin-top: 12px; font-size: 13px; }
+
+.pealim-link { margin-inline-start: auto; font-size: 14px; white-space: nowrap; }

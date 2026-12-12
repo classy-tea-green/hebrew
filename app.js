@@ -531,6 +531,9 @@
     const inherited = word ? get(lessonKey(lesson.id)) : blank();
     const root = word ? rootOf(word) : "", rKey = root ? rootKey(root) : null, rs = rKey ? get(rKey) : blank();
     const sibs = word ? sameRoot(word) : [];
+    // Pealim: таблица спряжений/форм (поиск по первой форме — инфинитиву или начальной форме)
+    const pForm = word ? bareHe0(word.forms[0] || "") : "";
+    const pealim = pForm && !/\s/.test(pForm) && isHebrew(pForm) ? `https://www.pealim.com/ru/search/?q=${encodeURIComponent(pForm)}` : "";
 
     // слова для подсветки в текстах
     const hlForms = (word ? [word, ...sibs] : lesson ? lesson.words : []).flatMap((w) => w.forms);
@@ -583,8 +586,9 @@
           ${word.tr ? `<div class="tr">${esc(word.tr)}</div>` : ""}
           ${word.note ? `<div class="note">${bidi(word.note)}</div>` : ""}
           <div class="item-meta" style="margin-top:8px">${word.source ? `Откуда: ${esc(word.source)} · ` : ""}${word.mine ? `<button class="icon danger" id="mineDel">Удалить из словаря</button> · ` : ""}${fixLink(word, lesson.title)}</div>
-          ${root ? `<div class="sibs"><span class="item-meta">Корень <bdi dir="rtl" class="he-inline">${esc(root)}</bdi>${sibs.length ? " · однокоренные:" : " · других слов с этим корнем пока нет"}</span>
-            ${sibs.map((x) => `<a class="form-chip sib" href="#/w/${encodeURIComponent(x.key)}" title="${esc(x.ru)}">${esc(x.forms[0])}</a>`).join("")}</div>` : ""}
+          ${root || pealim ? `<div class="sibs">${root ? `<span class="item-meta">Корень <bdi dir="rtl" class="he-inline">${esc(root)}</bdi>${sibs.length ? " · однокоренные:" : " · других слов с этим корнем пока нет"}</span>
+            ${sibs.map((x) => `<a class="form-chip sib" href="#/w/${encodeURIComponent(x.key)}" title="${esc(x.ru)}">${esc(x.forms[0])}</a>`).join("")}` : ""}
+            ${pealim ? `<a class="pealim-link" href="${pealim}" target="_blank" rel="noopener" title="Спряжения и формы слова в словаре Pealim">Все формы на Pealim ↗</a>` : ""}</div>` : ""}
           <div class="pager">
             <span>${prev ? `<a href="#/w/${encodeURIComponent(prev.key)}">← <span class="he">${esc(prev.forms[0])}</span></a>` : ""}</span>
             <a href="#/l/${encodeURIComponent(lesson.id)}">${esc(lesson.title)}</a>
