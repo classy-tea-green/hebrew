@@ -321,3 +321,9 @@ mark.mine-hl { background: var(--accent-soft); color: inherit; border-radius: 2p
 .lesson-words input { font-size: 14px; padding: 5px 8px; }
 .lesson-words .he-input { font-size: 17px; }
 @media (max-width: 600px) { .grid3 { grid-template-columns: 1fr; } }
+
+.ai-status { min-height: 0; }
+.ai-status:empty { display: none; }
+.ai-pending { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; background: var(--terra-soft); }
+.af-he-row { gap: 6px; }
+.sandbox #aiBtn { display: none; }

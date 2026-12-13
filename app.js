@@ -158,7 +158,7 @@
   const FILLS = window.FILLS || {};
   function fillFor(w) {
     if (w.ru) return {};
-    const f = FILLS[bareHe(w.he)];
+    const f = w.fill || FILLS[bareHe(w.he)];
     return f ? { ru: f.ru, tr: w.tr || f.tr || "", note: w.note || f.note || "", root: w.root || f.root || "" } : { ru: "⏳ перевод добавит Claude", noRu: true };
   }
   function refreshUserWords() {
@@ -371,10 +371,115 @@
   window.addEventListener("hashchange", () => { route(); window.scrollTo(0, 0); });
 
   // ---------- форма добавления слова/фразы и ссылка «правка» ----------
+  // ---------- автоперевод через API Claude (ключ хранится только в этом браузере) ----------
+  // Сайт статический, без сборки, поэтому запрос к Messages API — обычным fetch.
+  const aiKey = () => localStorage.getItem("claudeKey") || "";
+  const AI_SCHEMA = {
+    type: "object", additionalProperties: false,
+    required: ["he", "ru", "tr", "root", "note", "example_ru"],
+    properties: { he: { type: "string" }, ru: { type: "string" }, tr: { type: "string" }, root: { type: "string" }, note: { type: "string" }, example_ru: { type: "string" } },
+  };
+  const AI_SYSTEM = "Ты помогаешь русскоязычной ученице иврита (уровень алеф–бет) вести словарь. Пиши иврит без огласовок. Отвечай строго по схеме.";
+  async function aiTranslate(he, sentence) {
+    const key = aiKey(); if (!key) throw new Error("Автоперевод не подключён");
+    const prompt = `Слово или фраза на иврите (как в тексте): «${he}»${sentence ? `\nПредложение, где оно встретилось: «${sentence}»` : ""}
+
+Заполни поля:
+- he — форма для словаря. Глагол: «инфинитив – форма из текста» (например «ללכת – הוא הלך»); если в тексте уже инфинитив — только инфинитив. Существительное и прилагательное — в начальной форме (ед. число, м. род у прилагательных), без артикля ה и без приставок ו ב ל מ ש כ. Устойчивая фраза — как есть, без приставок.
+- ru — перевод на русский в той же структуре, что he: для глагола «идти – он пошёл», для существительного — именительный падеж.
+- tr — произношение русскими буквами в той же структуре, ударение знаком ́ после ударной гласной, звук ה — латинской h.
+- root — корень через дефис (например ק-ל-ט) или пустая строка, если корня нет.
+- note — коротко, до 120 символов: что полезно знать (род, мн. число, с каким предлогом); можно пусто.
+- example_ru — перевод всего предложения на русский; пусто, если предложения нет.`;
+    let r;
+    try {
+      r = await fetch("https://api.anthropic.com/v1/messages", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-api-key": key,
+          "anthropic-version": "2026-10-21",
+          "anthropic-beta": "server-side-fallback-2026-07-01",
+          "anthropic-dangerous-direct-browser-access": "true",
+        },
+        body: JSON.stringify({
+          model: "claude-opus-5-5", max_tokens: 4000,
+          output_config: { effort: "low", format: { type: "json_schema", schema: AI_SCHEMA } },
+          fallbacks: "default",
+          system: AI_SYSTEM,
+          messages: [{ role: "user", content: prompt }],
+        }),
+      });
+    } catch { throw new Error("Нет связи с Claude — проверь интернет"); }
+    const data = await r.json().catch(() => ({}));
+    if (!r.ok) {
+      if (r.status === 401) throw new Error("Ключ не подходит — проверь его в окне «✨ Перевод»");
+      if (r.status === 429 || r.status === 529) throw new Error("Claude сейчас перегружен — попробуй через минуту");
+      throw new Error(data.error?.message || `Ошибка ${r.status}`);
+    }
+    if (data.stop_reason === "refusal") throw new Error("Claude не стал переводить это слово");
+    const txt = (data.content || []).find((b) => b.type === "text")?.text;
+    if (!txt) throw new Error("Пустой ответ — попробуй ещё раз");
+    return JSON.parse(txt);
+  }
+  // заполнить форму добавления слова переводом; поля, которые ты уже заполнила, не трогаем
+  async function aiFillForm(box, he, sentence) {
+    const st = box.querySelector(".ai-status");
+    if (!aiKey()) { if (st) st.innerHTML = `<button class="icon" data-ai-setup>✨ Подключить автоперевод</button>`; return; }
+    if (st) st.textContent = "✨ Claude переводит…";
+    try {
+      const a = await aiTranslate(he, sentence);
+      const set = (c, v, force) => { const el = box.querySelector(c); if (el && v && (force || !el.value.trim())) el.value = v; };
+      set(".af-he", a.he, true); set(".af-ru", a.ru); set(".af-tr", a.tr); set(".af-note", a.note); set(".af-root", a.root); set(".mx-ru", a.example_ru);
+      if (st) st.textContent = "✨ Перевод от Claude — проверь и поправь, если нужно";
+    } catch (err) { if (st) st.textContent = "⚠️ " + err.message; }
+  }
+  document.addEventListener("click", (e) => { if (e.target.closest("[data-ai-setup]")) { e.preventDefault(); openAI(); } });
+  function openAI() {
+    const d = document.createElement("div");
+    d.className = "modal";
+    d.innerHTML = `<div class="modal-box wide">
+      <button class="icon hp-close" data-close>✕</button>
+      <h3>✨ Автоперевод (API Claude)</h3>
+      ${aiKey() ? `
+        <p>Автоперевод <b>подключён</b>. Когда добавляешь слово на иврите, Claude сам подставит перевод, произношение, корень и начальную форму — останется проверить.</p>
+        <div class="inline"><button data-act="test">Проверить</button><button class="ghost danger" data-act="off">Отключить</button></div>` : `
+        <ol class="steps">
+          <li>Открой <a href="https://console.anthropic.com/" target="_blank" rel="noopener">console.anthropic.com</a> и зарегистрируйся (это отдельный аккаунт, не claude.ai).</li>
+          <li>В разделе <b>Billing</b> пополни баланс (хватит $5 — перевод слова стоит доли цента).</li>
+          <li>В разделе <b>API Keys</b> нажми <b>Create Key</b>, назови «hebrew app», скопируй ключ и вставь сюда:</li>
+        </ol>
+        <div class="inline"><input type="password" id="aiKeyIn" placeholder="sk-ant-…" autocomplete="off" style="flex:1 1 240px;width:auto"><button class="primary" data-act="connect">Подключить</button></div>
+        <p class="hint" style="margin-top:6px">Ключ хранится только в этом браузере и отправляется только в Anthropic. На другом устройстве его нужно вставить заново.</p>`}
+      <p class="ai-result hint"></p>
+    </div>`;
+    document.body.appendChild(d);
+    const res = d.querySelector(".ai-result");
+    const test = async () => { res.textContent = "Проверяю…"; const a = await aiTranslate("הלכה", "היא הלכה לים."); res.textContent = `✓ Работает: הלכה → ${a.he} — ${a.ru}`; };
+    d.addEventListener("click", async (e) => {
+      if (e.target === d || e.target.closest("[data-close]")) return d.remove();
+      const act = e.target.closest("[data-act]")?.dataset.act; if (!act) return;
+      try {
+        if (act === "connect") {
+          const k = d.querySelector("#aiKeyIn").value.trim();
+          if (!k) return toast("Вставь ключ");
+          localStorage.setItem("claudeKey", k);
+          await test(); toast("Автоперевод подключён");
+          setTimeout(() => { d.remove(); route(); }, 1200);
+        }
+        if (act === "test") await test();
+        if (act === "off") { localStorage.removeItem("claudeKey"); d.remove(); toast("Автоперевод отключён"); route(); }
+      } catch (err) {
+        res.textContent = "⚠️ " + err.message;
+        if (act === "connect") localStorage.removeItem("claudeKey");
+      }
+    });
+  }
   function addFormHtml(pre = {}, warn = "") {
     return `<div class="add-form stack">
       ${warn ? `<div class="hp-note">${esc(warn)}</div>` : ""}
-      <input type="text" class="he-input af-he" dir="rtl" placeholder="Иврит" value="${esc(pre.he || "")}">
+      <div class="inline af-he-row"><input type="text" class="he-input af-he" dir="rtl" placeholder="Иврит" value="${esc(pre.he || "")}" style="flex:1 1 200px;width:auto"><button class="icon af-ai" type="button" title="Перевести с помощью Claude">✨ Перевести</button></div>
+      <div class="ai-status item-meta"></div>
       <input type="text" class="af-ru" placeholder="Перевод (можно оставить пустым — Claude добавит)" value="${esc(pre.ru || "")}">
       <input type="text" class="af-tr" placeholder="Произношение (русскими буквами)" value="${esc(pre.tr || "")}">
       <input type="text" class="af-note" placeholder="Заметка (необязательно)" value="${esc(pre.note || "")}">
@@ -383,12 +488,20 @@
     </div>`;
   }
   function bindAddForm(form, source, done) {
+    bindAiButton(form);
     form.querySelector(".af-save").addEventListener("click", async () => {
       const v = (c) => form.querySelector(c).value.trim();
       const e = { he: v(".af-he"), ru: v(".af-ru"), tr: v(".af-tr"), note: v(".af-note"), root: v(".af-root") };
       if (!e.he) return toast("Нужен иврит");
       if (inDict(e)) return toast("Это уже есть в словаре");
       await addUserWord(e, source); toast("Добавлено в словарь"); done && done();
+    });
+  }
+  function bindAiButton(form, sentence) {
+    form.querySelector(".af-ai")?.addEventListener("click", () => {
+      const he = form.querySelector(".af-he").value.trim();
+      if (!he) return toast("Сначала впиши слово на иврите");
+      aiFillForm(form.closest(".hp-manual-box") || form, he, sentence);
     });
   }
   function exFormHtml(pre = {}, warn = "") {
@@ -471,6 +584,8 @@
     const q = ui.q.trim().toLowerCase();
     const lessons = [...LESSONS].filter((l) => !l.user || l.words.length).sort((a, b) => (b.date || "").localeCompare(a.date || ""));
     let html = `
+      ${userList().some((w) => !w.ru && !w.fill && !FILLS[bareHe(w.he)]) ? `<div class="section ai-pending">⏳ Слов без перевода: ${userList().filter((w) => !w.ru && !w.fill && !FILLS[bareHe(w.he)]).length}.
+        ${aiKey() ? `<button class="primary" id="aiAll">✨ Перевести их</button>` : `<button class="icon" data-ai-setup>✨ Подключить автоперевод</button> или попроси Claude в чате.`}</div>` : ""}
       <details class="section add-word"><summary style="cursor:pointer"><strong>+ Добавить слово или фразу</strong></summary><div style="margin-top:10px">${addFormHtml()}</div></details>
       <div class="toolbar">
         <input type="text" id="search" placeholder="Поиск по слову или переводу…" value="${esc(ui.q)}">
@@ -525,6 +640,19 @@
     app.innerHTML = html;
 
     const af = app.querySelector(".add-word .add-form"); if (af) bindAddForm(af, "добавлено вручную", renderDictionary);
+    $("#aiAll")?.addEventListener("click", async (e) => {
+      const b = e.currentTarget; b.disabled = true;
+      const todo = userList().filter((w) => !w.ru && !w.fill && !FILLS[bareHe(w.he)]);
+      let n = 0;
+      for (const w of todo) {
+        b.textContent = `✨ Перевожу ${++n} из ${todo.length}…`;
+        try {
+          const a = await aiTranslate(w.he);
+          await update(USER_KEY, (v) => { const x = (v.list || []).find((y) => mineKey(y) === mineKey(w)); if (x) x.fill = { ru: a.ru, tr: a.tr, note: a.note, root: a.root }; });
+        } catch (err) { toast(err.message); break; }
+      }
+      refreshUserWords(); renderDictionary();
+    });
     $("#search").addEventListener("input", (e) => { ui.q = e.target.value; const pos = e.target.selectionStart; renderDictionary(); const s = $("#search"); s.focus(); s.setSelectionRange(pos, pos); });
     app.querySelectorAll("[data-filter]").forEach((b) => b.addEventListener("click", () => { ui.filter = b.dataset.filter; localStorage.setItem("filter", ui.filter); renderDictionary(); }));
     $("#hideRu").addEventListener("change", (e) => { ui.hideRu = e.target.checked; localStorage.setItem("hideRu", ui.hideRu ? "1" : ""); renderDictionary(); });
@@ -1170,6 +1298,8 @@
     if (man) {
       const he = popEntries[+man.dataset.manual].manual, box = pop.querySelector(`[data-box="${man.dataset.manual}"]`);
       man.remove(); box.hidden = false; box.innerHTML = manualFormHtml(he, popSentHe); bindManualForm(box, he);
+      bindAiButton(box.querySelector(".add-form"), popSentHe);
+      if (aiKey()) aiFillForm(box, he, popSentHe); else box.querySelector(".ai-status").innerHTML = `<button class="icon" data-ai-setup>✨ Подключить автоперевод</button>`;
       return;
     }
     const exs = e.target.closest("[data-exsent]");
@@ -1252,6 +1382,20 @@
     const wordRow = () => `<div class="grid3 ew-row"><input type="text" class="he-input ew-he" dir="rtl" placeholder="Иврит"><input type="text" class="ew-ru" placeholder="Перевод (можно потом)"><input type="text" class="ew-tr" placeholder="Произношение"></div>`;
     $("#exWordRows").innerHTML = wordRow();
     $("#exWordMore").addEventListener("click", () => $("#exWordRows").insertAdjacentHTML("beforeend", wordRow()));
+    // автоперевод слова урока, когда ушла из поля иврита, а перевод пустой
+    $("#exWordRows").addEventListener("focusout", async (e) => {
+      const inp = e.target.closest(".ew-he"); if (!inp || !aiKey()) return;
+      const row = inp.closest(".ew-row"), he = inp.value.trim(), ru = row.querySelector(".ew-ru");
+      if (!he || ru.value.trim() || row.dataset.aiFor === he) return;
+      row.dataset.aiFor = he; ru.placeholder = "✨ Claude переводит…";
+      try {
+        const a = await aiTranslate(he);
+        if (!ru.value.trim()) ru.value = a.ru;
+        const tr = row.querySelector(".ew-tr"); if (!tr.value.trim()) tr.value = a.tr;
+        inp.value = a.he || he; row.dataset.note = a.note || ""; row.dataset.root = a.root || ""; row.dataset.aiFor = inp.value;
+      } catch (err) { toast(err.message); }
+      ru.placeholder = "Перевод (можно потом)";
+    });
     $("#exLesson").addEventListener("change", (e) => {
       const nl = $("#exNewLesson"), isNew = e.target.value === "__new";
       nl.hidden = !isNew;
@@ -1260,7 +1404,7 @@
     $("#exAdd").addEventListener("click", async () => {
       const text = $("#exText").value.trim(), title = $("#exTitle").value.trim();
       if (!title || !text) return toast("Нужны название и текст");
-      const newWords = [...app.querySelectorAll(".ew-row")].map((r) => ({ he: r.querySelector(".ew-he").value.trim(), ru: r.querySelector(".ew-ru").value.trim(), tr: r.querySelector(".ew-tr").value.trim() }));
+      const newWords = [...app.querySelectorAll(".ew-row")].map((r) => ({ he: r.querySelector(".ew-he").value.trim(), ru: r.querySelector(".ew-ru").value.trim(), tr: r.querySelector(".ew-tr").value.trim(), note: r.dataset.note || "", root: r.dataset.root || "" }));
       if (newWords.some((w) => !w.he && w.ru)) return toast("У слова нужен иврит");
       const words = newWords.filter((w) => w.he);
       if (words.length && !$("#exLesson").value) return toast("Выбери урок для слов или создай новый");
@@ -1582,6 +1726,7 @@
     });
   }
   $("#backupBtn").addEventListener("click", openBackup);
+  $("#aiBtn").addEventListener("click", openAI);
 
   // ---------- старт ----------
   openDB().then((d) => { db = d; return loadAll(); }).then(migrateLessons).then(migrateUserWords).then(() => { refreshUserLessons(); refreshUserWords(); return mergeRootDuplicates(); }).then(route).catch((e) => { app.innerHTML = `<p>Ошибка хранилища: ${esc(e.message)}</p>`; });
