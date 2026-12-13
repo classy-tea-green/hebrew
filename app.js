@@ -154,10 +154,17 @@
   const inDict = (e) => userList().some((w) => w.he === e.he && w.ru === e.ru) || !!dictWord(e);
   // добавленные в приложении слова живут в «Моих словах» вместе со словами из data.js; новые — сверху
   const wDate = (w) => (typeof w.date === "number" ? w.date : Date.parse(w.date || 0) || 0);
+  // переводы, которые Claude добавил в data.js (window.FILLS) для слов, сохранённых без перевода; ключ записи не меняется
+  const FILLS = window.FILLS || {};
+  function fillFor(w) {
+    if (w.ru) return {};
+    const f = FILLS[bareHe(w.he)];
+    return f ? { ru: f.ru, tr: w.tr || f.tr || "", note: w.note || f.note || "", root: w.root || f.root || "" } : { ru: "⏳ перевод добавит Claude", noRu: true };
+  }
   function refreshUserWords() {
     for (let j = WORDS.length - 1; j >= 0; j--) if (WORDS[j].mine) WORDS.splice(j, 1);
     for (const l of LESSONS) l.words = l.words.filter((w) => !w.mine);
-    const added = userList().map((w) => ({ ...w, mine: true, lessonId: findLesson(w.lessonId) ? w.lessonId : LOOSE, key: mineKey(w), forms: splitForms(w.he) }));
+    const added = userList().map((w) => ({ ...w, ...fillFor(w), mine: true, lessonId: findLesson(w.lessonId) ? w.lessonId : LOOSE, key: mineKey(w), forms: splitForms(w.he) }));
     for (const w of added) findLesson(w.lessonId)?.words.push(w);
     // «Мои слова» — все по дате, новые сверху; в уроке — сначала слова из data.js в своём порядке, потом добавленные
     for (const l of LESSONS) l.words.sort(l.id === LOOSE ? (a, b) => wDate(b) - wDate(a) : (a, b) => (a.mine && b.mine ? wDate(a) - wDate(b) : a.mine ? 1 : b.mine ? -1 : 0));
@@ -368,7 +375,7 @@
     return `<div class="add-form stack">
       ${warn ? `<div class="hp-note">${esc(warn)}</div>` : ""}
       <input type="text" class="he-input af-he" dir="rtl" placeholder="Иврит" value="${esc(pre.he || "")}">
-      <input type="text" class="af-ru" placeholder="Перевод" value="${esc(pre.ru || "")}">
+      <input type="text" class="af-ru" placeholder="Перевод (можно оставить пустым — Claude добавит)" value="${esc(pre.ru || "")}">
       <input type="text" class="af-tr" placeholder="Произношение (русскими буквами)" value="${esc(pre.tr || "")}">
       <input type="text" class="af-note" placeholder="Заметка (необязательно)" value="${esc(pre.note || "")}">
       <input type="text" class="he-input af-root" dir="rtl" placeholder="Корень, например ק-ל-ט (необязательно)" value="${esc(rootOf(pre))}">
@@ -379,7 +386,7 @@
     form.querySelector(".af-save").addEventListener("click", async () => {
       const v = (c) => form.querySelector(c).value.trim();
       const e = { he: v(".af-he"), ru: v(".af-ru"), tr: v(".af-tr"), note: v(".af-note"), root: v(".af-root") };
-      if (!e.he || !e.ru) return toast("Нужны иврит и перевод");
+      if (!e.he) return toast("Нужен иврит");
       if (inDict(e)) return toast("Это уже есть в словаре");
       await addUserWord(e, source); toast("Добавлено в словарь"); done && done();
     });
@@ -1081,7 +1088,7 @@
       ev.stopImmediatePropagation();
       const v = (c) => (box.querySelector(c)?.value || "").trim();
       const e = { he: v(".af-he"), ru: v(".af-ru"), tr: v(".af-tr"), note: v(".af-note"), root: v(".af-root"), textForms: [he] };
-      if (!e.he || !e.ru) return toast("Нужны иврит и перевод");
+      if (!e.he) return toast("Нужен иврит");
       if (inDict(e)) return toast("Это уже есть в словаре");
       await addUserWord(e, popSource, popLesson);
       const xr = v(".mx-ru"), xh = v(".mx-he");
@@ -1242,8 +1249,8 @@
             </a>`;
           }).join("")}
         </section>`).join("") : `<div class="empty">Пока нет заданий.</div>`}`;
-    const wordRow = () => `<div class="grid3 ew-row"><input type="text" class="he-input ew-he" dir="rtl" placeholder="Иврит"><input type="text" class="ew-ru" placeholder="Перевод"><input type="text" class="ew-tr" placeholder="Произношение"></div>`;
-    $("#exWordRows").innerHTML = wordRow() + wordRow() + wordRow();
+    const wordRow = () => `<div class="grid3 ew-row"><input type="text" class="he-input ew-he" dir="rtl" placeholder="Иврит"><input type="text" class="ew-ru" placeholder="Перевод (можно потом)"><input type="text" class="ew-tr" placeholder="Произношение"></div>`;
+    $("#exWordRows").innerHTML = wordRow();
     $("#exWordMore").addEventListener("click", () => $("#exWordRows").insertAdjacentHTML("beforeend", wordRow()));
     $("#exLesson").addEventListener("change", (e) => {
       const nl = $("#exNewLesson"), isNew = e.target.value === "__new";
@@ -1254,8 +1261,8 @@
       const text = $("#exText").value.trim(), title = $("#exTitle").value.trim();
       if (!title || !text) return toast("Нужны название и текст");
       const newWords = [...app.querySelectorAll(".ew-row")].map((r) => ({ he: r.querySelector(".ew-he").value.trim(), ru: r.querySelector(".ew-ru").value.trim(), tr: r.querySelector(".ew-tr").value.trim() }));
-      if (newWords.some((w) => !!w.he !== !!w.ru)) return toast("У каждого слова нужны иврит и перевод");
-      const words = newWords.filter((w) => w.he && w.ru);
+      if (newWords.some((w) => !w.he && w.ru)) return toast("У слова нужен иврит");
+      const words = newWords.filter((w) => w.he);
       if (words.length && !$("#exLesson").value) return toast("Выбери урок для слов или создай новый");
       if ($("#exLesson").value === "__new") {
         const lt = $("#exNewLesson").value.trim();
