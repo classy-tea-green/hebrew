@@ -155,12 +155,15 @@
   // добавленные в приложении слова живут в «Моих словах» вместе со словами из data.js; новые — сверху
   const wDate = (w) => (typeof w.date === "number" ? w.date : Date.parse(w.date || 0) || 0);
   function refreshUserWords() {
-    const l = LESSONS.find((x) => x.id === LOOSE); if (!l) return;
     for (let j = WORDS.length - 1; j >= 0; j--) if (WORDS[j].mine) WORDS.splice(j, 1);
-    const added = userList().map((w) => ({ ...w, mine: true, lessonId: LOOSE, key: mineKey(w), forms: splitForms(w.he) }));
-    l.words = [...l.words.filter((w) => !w.mine), ...added].sort((a, b) => wDate(b) - wDate(a));
+    for (const l of LESSONS) l.words = l.words.filter((w) => !w.mine);
+    const added = userList().map((w) => ({ ...w, mine: true, lessonId: findLesson(w.lessonId) ? w.lessonId : LOOSE, key: mineKey(w), forms: splitForms(w.he) }));
+    for (const w of added) findLesson(w.lessonId)?.words.push(w);
+    // «Мои слова» — все по дате, новые сверху; в уроке — сначала слова из data.js в своём порядке, потом добавленные
+    for (const l of LESSONS) l.words.sort(l.id === LOOSE ? (a, b) => wDate(b) - wDate(a) : (a, b) => (a.mine && b.mine ? wDate(a) - wDate(b) : a.mine ? 1 : b.mine ? -1 : 0));
     WORDS.push(...added);
   }
+
   // слова, добавленные из подсказок в форме из текста (шее, стали), → начальная форма + пример из текста
   async function migrateUserWords() {
     const list = userList(); if (!list.length) return;
@@ -222,9 +225,13 @@
       await del(old);
     }
   }
-  async function addUserWord(e, source) {
+  // lessonId — в раздел какого урока (по умолчанию «Мои слова»); lessonWord — слово урока (сразу в практике)
+  async function addUserWord(e, source, lessonId, lessonWord) {
     if (inDict(e)) return;
-    await update(USER_KEY, (v) => { v.list = [{ he: e.he, ru: e.ru, tr: e.tr || "", note: e.note || "", root: rootOf(e), textForms: e.textForms || [], source: source || "", date: Date.now() }, ...(v.list || [])]; });
+    const extra = {};
+    if (lessonId && lessonId !== LOOSE && findLesson(lessonId)) extra.lessonId = lessonId;
+    if (lessonWord) extra.lessonWord = true;
+    await update(USER_KEY, (v) => { v.list = [{ he: e.he, ru: e.ru, tr: e.tr || "", note: e.note || "", root: rootOf(e), textForms: e.textForms || [], source: source || "", date: Date.now(), ...extra }, ...(v.list || [])]; });
     refreshUserWords();
   }
   async function removeUserWord(key) {
@@ -239,7 +246,8 @@
   });
   // слово в практике: по умолчанию — все невыученные
   // по умолчанию в практике только слова уроков (их учат к определённому дню), не «Мои слова»
-  const isLoose = (key) => findWord(key)?.lessonId === LOOSE;
+  // не в практике по умолчанию: «Мои слова» и слова, добавленные выделением (кроме слов урока из формы задания)
+  const isLoose = (key) => { const w = findWord(key); return !!w && (w.lessonId === LOOSE || (w.mine && !w.lessonWord)); };
   const inPractice = (key) => { const v = get(key); return v.practice ?? (!v.learned && !isLoose(key)); };
   const setPractice = (key, on) => update(key, (v) => { v.practice = on; if (on) v.learned = false; });
   const setLearned = (key, on) => update(key, (v) => { v.learned = on; v.practice = !on; });
@@ -935,7 +943,8 @@
     let out = "", last = 0;
     for (const m of text.matchAll(/[\u0590-\u05FF"'״׳]+/g)) {
       const t = bareHe0(m[0]).replace(/^["'״׳]+|["'״׳]+$/g, "");
-      if (fs.some((f) => t === f || (t.length > f.length && t.endsWith(f) && /^[והבמשכ]{1,3}$/.test(t.slice(0, t.length - f.length))))) {
+      // для подсветки снимаем и приставку ל (לים → ים)
+      if (fs.some((f) => t === f || (t.length > f.length && t.endsWith(f) && /^[והבמשכל]{1,3}$/.test(t.slice(0, t.length - f.length))))) {
         out += esc(text.slice(last, m.index)) + `<mark class="mine-hl" title="Есть в словаре">${esc(m[0])}</mark>`; last = m.index + m[0].length;
       }
     }
@@ -1011,7 +1020,8 @@
   pop.className = "hint-pop"; pop.hidden = true; document.body.appendChild(pop);
   const hideHint = () => (pop.hidden = true);
   const gtLink = (t) => isHebrew(t) ? `https://translate.google.com/?sl=iw&tl=ru&text=${encodeURIComponent(t)}` : `https://translate.google.com/?sl=ru&tl=iw&text=${encodeURIComponent(t)}`;
-  let popEntries = [], popSource = "", popPhrase = null, popH = null, popSent = null, popSentHe = null;
+  let popEntries = [], popSource = "", popPhrase = null, popH = null, popSent = null, popSentHe = null, popLesson = null;
+  const whereTo = () => { const l = popLesson && popLesson !== LOOSE && findLesson(popLesson); return l ? `в «${l.title}»` : "в «Мои слова»"; };
   const hasExample = (ctx) => ctx && exList().some((y) => bareHe0(y.he) === bareHe0(ctx.he));
   const addBtn = (e) => {
     const L = lemmaOf(popH, e), ctx = e.src ? contextForHe(popH, popSent, e.src) : contextFor(popH, popSent?.ru, e.ru);
@@ -1021,7 +1031,7 @@
     if (dw || inDict(L)) return dw
       ? `<span><a class="hp-added" href="#/w/${encodeURIComponent(dw.key)}" title="${esc(findLesson(dw.lessonId)?.title || "")}">✓ в словаре →</a>${exBtn}</span>`
       : `<span class="hp-added">✓ в словаре</span>`;
-    return `<button class="hp-add" data-add="${i}" title="Добавить «${esc(L.ru)}»${ctx ? ` и пример «${esc(ctx.ru)}»` : ""}">+ в словарь</button>`;
+    return `<button class="hp-add" data-add="${i}" title="Добавить «${esc(L.ru)}» ${esc(whereTo())}${ctx ? ` и пример «${esc(ctx.ru)}»` : ""}">+ в словарь</button>`;
   };
   const lemmaLine = (e) => { const L = lemmaOf(popH, e); return L.ru !== e.ru ? `<div class="hp-lemma">в словарь: <b>${esc(L.ru)}</b> · <span class="he">${esc(L.he)}</span></div>` : ""; };
   const hintRow = (e) => e.missing
@@ -1073,10 +1083,10 @@
       const e = { he: v(".af-he"), ru: v(".af-ru"), tr: v(".af-tr"), note: v(".af-note"), root: v(".af-root"), textForms: [he] };
       if (!e.he || !e.ru) return toast("Нужны иврит и перевод");
       if (inDict(e)) return toast("Это уже есть в словаре");
-      await addUserWord(e, popSource);
+      await addUserWord(e, popSource, popLesson);
       const xr = v(".mx-ru"), xh = v(".mx-he");
       if (xr && xh) await addExample({ ru: xr, he: xh, source: popSource }, [mineKey(e)]);
-      box.innerHTML = `<span class="hp-added">✓ добавлено: ${esc(e.ru)}${xr ? " + пример" : ""}</span>`;
+      box.innerHTML = `<span class="hp-added">✓ добавлено ${esc(whereTo())}: ${esc(e.ru)}${xr ? " + пример" : ""}</span>`;
       toast("Добавлено в словарь"); refreshMineMarks();
     }, true);
   }
@@ -1085,7 +1095,7 @@
     const text = sel.toString().trim();
     if (!box || !text || !box.contains(sel.focusNode)) return;
     const h = glossaryFor(box.dataset.ex);
-    popEntries = []; popSource = findExercise(box.dataset.ex)?.title || ""; popH = h;
+    popEntries = []; popSource = findExercise(box.dataset.ex)?.title || ""; popH = h; popLesson = findExercise(box.dataset.ex)?.lessonId || null;
     const sentEl = (sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentElement).closest(".sent");
     const sent = h && sentEl ? h._sent.get(norm(sentEl.dataset.s)) : null;
     popSent = sent;
@@ -1135,10 +1145,10 @@
     if (add) {
       const { L, ctx } = popEntries[+add.dataset.add];
       (async () => {
-        await addUserWord(L, popSource);
+        await addUserWord(L, popSource, popLesson);
         const key = mineKey(L);
         if (ctx) await addExample({ ...ctx, source: popSource }, [key]);
-        add.outerHTML = `<span class="hp-added">✓ добавлено: ${esc(L.ru)}${ctx ? ` + пример` : ""}</span>`;
+        add.outerHTML = `<span class="hp-added">✓ добавлено ${esc(whereTo())}: ${esc(L.ru)}${ctx ? ` + пример` : ""}</span>`;
         toast(`В словаре: ${L.ru}${ctx ? ` · пример «${ctx.ru}»` : ""}`); refreshMineMarks();
       })();
       return;
@@ -1207,6 +1217,11 @@
             <select id="exLesson"><option value="">К какому уроку</option>${LESSONS.map((l) => `<option value="${esc(l.id)}">${esc(l.title)}</option>`).join("")}<option value="__new">+ Новый урок…</option></select>
           </div>
           <input type="text" id="exNewLesson" placeholder="Название нового урока" hidden>
+          <div class="lesson-words" id="exWords">
+            <div class="add-title" style="margin-top:4px">Слова урока <span class="item-meta">— необязательно; глагол: «инфинитив – форма», существительное в начальной форме</span></div>
+            <div id="exWordRows"></div>
+            <div><button class="icon" id="exWordMore">+ ещё слово</button></div>
+          </div>
           <input type="text" id="exKind" placeholder="Что сделать (например: Устный перевод на иврит)">
           <textarea id="exText" dir="auto" placeholder="Текст задания — или текст на иврите для чтения…" style="min-height:140px"></textarea>
           <textarea id="exAnswer" dir="auto" placeholder="Ответ / эталон для самопроверки (необязательно)"></textarea>
@@ -1227,6 +1242,9 @@
             </a>`;
           }).join("")}
         </section>`).join("") : `<div class="empty">Пока нет заданий.</div>`}`;
+    const wordRow = () => `<div class="grid3 ew-row"><input type="text" class="he-input ew-he" dir="rtl" placeholder="Иврит"><input type="text" class="ew-ru" placeholder="Перевод"><input type="text" class="ew-tr" placeholder="Произношение"></div>`;
+    $("#exWordRows").innerHTML = wordRow() + wordRow() + wordRow();
+    $("#exWordMore").addEventListener("click", () => $("#exWordRows").insertAdjacentHTML("beforeend", wordRow()));
     $("#exLesson").addEventListener("change", (e) => {
       const nl = $("#exNewLesson"), isNew = e.target.value === "__new";
       nl.hidden = !isNew;
@@ -1235,6 +1253,10 @@
     $("#exAdd").addEventListener("click", async () => {
       const text = $("#exText").value.trim(), title = $("#exTitle").value.trim();
       if (!title || !text) return toast("Нужны название и текст");
+      const newWords = [...app.querySelectorAll(".ew-row")].map((r) => ({ he: r.querySelector(".ew-he").value.trim(), ru: r.querySelector(".ew-ru").value.trim(), tr: r.querySelector(".ew-tr").value.trim() }));
+      if (newWords.some((w) => !!w.he !== !!w.ru)) return toast("У каждого слова нужны иврит и перевод");
+      const words = newWords.filter((w) => w.he && w.ru);
+      if (words.length && !$("#exLesson").value) return toast("Выбери урок для слов или создай новый");
       if ($("#exLesson").value === "__new") {
         const lt = $("#exNewLesson").value.trim();
         if (!lt) return toast("Напиши название нового урока");
@@ -1247,6 +1269,7 @@
         title, text, level: $("#exLevel").value, kind: $("#exKind").value.trim(),
         lessonId: $("#exLesson").value || null, answer: $("#exAnswer").value.trim(), date: new Date().toISOString().slice(0, 10),
       }));
+      for (const w of words) await addUserWord(w, title, $("#exLesson").value, true);
       location.hash = `#/p/${encodeURIComponent(id)}`;
     });
   }

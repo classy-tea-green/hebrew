@@ -316,3 +316,8 @@ mark.mine-hl { background: var(--accent-soft); color: inherit; border-radius: 2p
 .add-title { margin-top: 12px; font-size: 13px; }
 
 .pealim-link { margin-inline-start: auto; font-size: 14px; white-space: nowrap; }
+
+.grid3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 6px; margin-bottom: 6px; }
+.lesson-words input { font-size: 14px; padding: 5px 8px; }
+.lesson-words .he-input { font-size: 17px; }
+@media (max-width: 600px) { .grid3 { grid-template-columns: 1fr; } }
