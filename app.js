@@ -53,6 +53,17 @@
   const lessonKey = (id) => `l:${id}`;
   const findLesson = (id) => LESSONS.find((l) => l.id === id);
   const findWord = (key) => WORDS.find((w) => w.key === key);
+  // уроки, созданные в приложении (например, при добавлении задания) — хранятся в записи "userlessons"
+  const ULESSONS_KEY = "userlessons";
+  function refreshUserLessons() {
+    for (const l of cache.get(ULESSONS_KEY)?.list || []) if (!findLesson(l.id)) LESSONS.push({ ...l, words: [], user: true });
+  }
+  async function createLesson(title) {
+    const l = { id: "u-" + uid(), title, date: new Date().toISOString().slice(0, 10) };
+    await update(ULESSONS_KEY, (v) => (v.list = [...(v.list || []), l]));
+    refreshUserLessons();
+    return l;
+  }
   const SEED_PRACTICE = (window.PRACTICE || []).map((p) => ({ ...p, seed: true }));
   const exKey = (id) => `p:${id}`;
   // задания: из data.js + свои (хранятся в IndexedDB под ключом p:<id> с полем def)
@@ -443,7 +454,7 @@
   }
   function renderDictionary() {
     const q = ui.q.trim().toLowerCase();
-    const lessons = [...LESSONS].sort((a, b) => (b.date || "").localeCompare(a.date || ""));
+    const lessons = [...LESSONS].filter((l) => !l.user || l.words.length).sort((a, b) => (b.date || "").localeCompare(a.date || ""));
     let html = `
       <details class="section add-word"><summary style="cursor:pointer"><strong>+ Добавить слово или фразу</strong></summary><div style="margin-top:10px">${addFormHtml()}</div></details>
       <div class="toolbar">
@@ -1193,8 +1204,9 @@
           <input type="text" id="exTitle" placeholder="Название (например: Рассказ про море)">
           <div class="grid2">
             <select id="exLevel">${LEVELS.map((l) => `<option>${l}</option>`).join("")}</select>
-            <select id="exLesson"><option value="">— к какому уроку слов —</option>${LESSONS.map((l) => `<option value="${esc(l.id)}">${esc(l.title)}</option>`).join("")}</select>
+            <select id="exLesson"><option value="">К какому уроку</option>${LESSONS.map((l) => `<option value="${esc(l.id)}">${esc(l.title)}</option>`).join("")}<option value="__new">+ Новый урок…</option></select>
           </div>
+          <input type="text" id="exNewLesson" placeholder="Название нового урока" hidden>
           <input type="text" id="exKind" placeholder="Что сделать (например: Устный перевод на иврит)">
           <textarea id="exText" dir="auto" placeholder="Текст задания — или текст на иврите для чтения…" style="min-height:140px"></textarea>
           <textarea id="exAnswer" dir="auto" placeholder="Ответ / эталон для самопроверки (необязательно)"></textarea>
@@ -1215,9 +1227,21 @@
             </a>`;
           }).join("")}
         </section>`).join("") : `<div class="empty">Пока нет заданий.</div>`}`;
+    $("#exLesson").addEventListener("change", (e) => {
+      const nl = $("#exNewLesson"), isNew = e.target.value === "__new";
+      nl.hidden = !isNew;
+      if (isNew) { const d = new Date(); nl.value = nl.value || `Урок ${d.getDate()}/${d.getMonth() + 1}/${d.getFullYear()}`; nl.focus(); nl.select(); }
+    });
     $("#exAdd").addEventListener("click", async () => {
       const text = $("#exText").value.trim(), title = $("#exTitle").value.trim();
       if (!title || !text) return toast("Нужны название и текст");
+      if ($("#exLesson").value === "__new") {
+        const lt = $("#exNewLesson").value.trim();
+        if (!lt) return toast("Напиши название нового урока");
+        const l = await createLesson(lt);
+        $("#exLesson").insertAdjacentHTML("beforeend", `<option value="${esc(l.id)}">${esc(l.title)}</option>`);
+        $("#exLesson").value = l.id;
+      }
       const id = uid();
       await update(exKey(id), (v) => (v.def = {
         title, text, level: $("#exLevel").value, kind: $("#exKind").value.trim(),
@@ -1530,5 +1554,5 @@
   $("#backupBtn").addEventListener("click", openBackup);
 
   // ---------- старт ----------
-  openDB().then((d) => { db = d; return loadAll(); }).then(migrateLessons).then(migrateUserWords).then(() => { refreshUserWords(); return mergeRootDuplicates(); }).then(route).catch((e) => { app.innerHTML = `<p>Ошибка хранилища: ${esc(e.message)}</p>`; });
+  openDB().then((d) => { db = d; return loadAll(); }).then(migrateLessons).then(migrateUserWords).then(() => { refreshUserLessons(); refreshUserWords(); return mergeRootDuplicates(); }).then(route).catch((e) => { app.innerHTML = `<p>Ошибка хранилища: ${esc(e.message)}</p>`; });
 })();
