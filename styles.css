@@ -327,3 +327,13 @@ mark.mine-hl { background: var(--accent-soft); color: inherit; border-radius: 2p
 .ai-pending { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; background: var(--terra-soft); }
 .af-he-row { gap: 6px; }
 .sandbox #aiBtn { display: none; }
+
+.af-preview { border: 1px solid var(--line); border-radius: var(--radius); padding: 8px 10px; background: var(--accent-soft); }
+.af-preview .pv-he { font-size: 22px; }
+.af-preview .pv-ru { font-weight: 500; }
+.af-preview .pv-ex { margin-top: 6px; }
+.af-buttons { gap: 8px; }
+.ew-compact { margin-bottom: 8px; }
+.ew-preview { margin-top: 3px; }
+.ew-preview:empty { display: none; }
+[hidden] { display: none !important; }

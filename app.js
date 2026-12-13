@@ -431,10 +431,54 @@
       const a = await aiTranslate(he, sentence);
       const set = (c, v, force) => { const el = box.querySelector(c); if (el && v && (force || !el.value.trim())) el.value = v; };
       set(".af-he", a.he, true); set(".af-ru", a.ru); set(".af-tr", a.tr); set(".af-note", a.note); set(".af-root", a.root); set(".mx-ru", a.example_ru);
-      if (st) st.textContent = "✨ Перевод от Claude — проверь и поправь, если нужно";
-    } catch (err) { if (st) st.textContent = "⚠️ " + err.message; }
+      if (st) st.textContent = "";
+      showAiPreview(box);
+    } catch (err) {
+      if (st) st.textContent = "⚠️ " + err.message + " — можно заполнить вручную";
+      openDetails(box);
+    }
   }
   document.addEventListener("click", (e) => { if (e.target.closest("[data-ai-setup]")) { e.preventDefault(); openAI(); } });
+  // компактная форма при подключённом автопереводе: поля скрыты, после перевода — готовый результат и «Сохранить»
+  function openDetails(box) {
+    box.querySelectorAll(".af-details").forEach((d) => (d.hidden = false));
+    const pv = box.querySelector(".af-preview"); if (pv) pv.hidden = true;
+    box.querySelector(".af-go")?.setAttribute("hidden", "");
+    box.querySelector(".af-edit")?.setAttribute("hidden", "");
+    box.querySelector(".af-save")?.removeAttribute("hidden");
+  }
+  function showAiPreview(box) {
+    const v = (c) => (box.querySelector(c)?.value || "").trim();
+    const pv = box.querySelector(".af-preview"); if (!pv) return;
+    pv.innerHTML = `
+      <div class="pv-he he">${esc(v(".af-he"))}</div>
+      <div class="pv-ru">${esc(v(".af-ru"))}</div>
+      ${v(".af-tr") ? `<div class="hp-tr">${esc(v(".af-tr"))}</div>` : ""}
+      ${v(".af-root") ? `<div class="item-meta">корень <bdi dir="rtl" class="he-inline">${esc(v(".af-root"))}</bdi></div>` : ""}
+      ${v(".af-note") ? `<div class="hp-note">${bidi(v(".af-note"))}</div>` : ""}
+      ${v(".mx-ru") ? `<div class="pv-ex"><span class="he">${esc(v(".mx-he"))}</span><div class="item-meta">пример: ${esc(v(".mx-ru"))}</div></div>` : ""}
+      <div class="item-meta">✨ перевод Claude — проверь</div>`;
+    pv.hidden = false;
+    box.querySelector(".af-go")?.setAttribute("hidden", "");
+    box.querySelector(".af-save")?.removeAttribute("hidden");
+    box.querySelector(".af-edit")?.removeAttribute("hidden");
+  }
+  function bindCompactForm(box, sentence) {
+    box.querySelector(".af-edit")?.addEventListener("click", () => openDetails(box));
+    box.querySelector(".af-go")?.addEventListener("click", () => {
+      const he = box.querySelector(".af-he").value.trim();
+      if (!he) return toast("Впиши слово на иврите");
+      aiFillForm(box, he, sentence);
+    });
+    // поменяла иврит после перевода — переводим заново
+    box.querySelector(".af-he")?.addEventListener("input", () => {
+      if (!aiKey() || box.querySelector(".af-preview")?.hidden) return;
+      ["af-ru", "af-tr", "af-note", "af-root", "mx-ru"].forEach((c) => { const el = box.querySelector("." + c); if (el) el.value = ""; });
+      box.querySelector(".af-preview").hidden = true;
+      box.querySelector(".af-save").setAttribute("hidden", ""); box.querySelector(".af-edit").setAttribute("hidden", "");
+      box.querySelector(".af-go")?.removeAttribute("hidden");
+    });
+  }
   function openAI() {
     const d = document.createElement("div");
     d.className = "modal";
@@ -478,17 +522,24 @@
   function addFormHtml(pre = {}, warn = "") {
     return `<div class="add-form stack">
       ${warn ? `<div class="hp-note">${esc(warn)}</div>` : ""}
-      <div class="inline af-he-row"><input type="text" class="he-input af-he" dir="rtl" placeholder="Иврит" value="${esc(pre.he || "")}" style="flex:1 1 200px;width:auto"><button class="icon af-ai" type="button" title="Перевести с помощью Claude">✨ Перевести</button></div>
+      <div class="inline af-he-row"><input type="text" class="he-input af-he" dir="rtl" placeholder="Иврит" value="${esc(pre.he || "")}" style="flex:1 1 200px;width:auto">${aiKey() ? "" : `<button class="icon af-ai" type="button" title="Перевести с помощью Claude">✨ Перевести</button>`}</div>
       <div class="ai-status item-meta"></div>
-      <input type="text" class="af-ru" placeholder="Перевод (можно оставить пустым — Claude добавит)" value="${esc(pre.ru || "")}">
-      <input type="text" class="af-tr" placeholder="Произношение (русскими буквами)" value="${esc(pre.tr || "")}">
-      <input type="text" class="af-note" placeholder="Заметка (необязательно)" value="${esc(pre.note || "")}">
-      <input type="text" class="he-input af-root" dir="rtl" placeholder="Корень, например ק-ל-ט (необязательно)" value="${esc(rootOf(pre))}">
-      <div><button class="primary af-save">Добавить в «Мои слова»</button></div>
+      <div class="af-preview" hidden></div>
+      <div class="af-details stack" ${aiKey() ? "hidden" : ""}>
+        <input type="text" class="af-ru" placeholder="Перевод${aiKey() ? "" : " (можно оставить пустым — Claude добавит)"}" value="${esc(pre.ru || "")}">
+        <input type="text" class="af-tr" placeholder="Произношение (русскими буквами)" value="${esc(pre.tr || "")}">
+        <input type="text" class="af-note" placeholder="Заметка (необязательно)" value="${esc(pre.note || "")}">
+        <input type="text" class="he-input af-root" dir="rtl" placeholder="Корень, например ק-ל-ט (необязательно)" value="${esc(rootOf(pre))}">
+      </div>
+      <div class="inline af-buttons">
+        ${aiKey() ? `<button class="primary af-go" type="button">Добавить</button>` : ""}
+        <button class="primary af-save" ${aiKey() ? "hidden" : ""}>${aiKey() ? "Сохранить" : "Добавить в «Мои слова»"}</button>
+        <button class="icon af-edit" type="button" hidden>✎ поправить</button>
+      </div>
     </div>`;
   }
   function bindAddForm(form, source, done) {
-    bindAiButton(form);
+    bindAiButton(form); bindCompactForm(form);
     form.querySelector(".af-save").addEventListener("click", async () => {
       const v = (c) => form.querySelector(c).value.trim();
       const e = { he: v(".af-he"), ru: v(".af-ru"), tr: v(".af-tr"), note: v(".af-note"), root: v(".af-root") };
@@ -1207,10 +1258,10 @@
     return `<button class="hp-add" data-manual="${i}">+ в словарь</button><div class="hp-manual-box" data-box="${i}" hidden></div>`;
   };
   const manualFormHtml = (he, sentHe) => `
-    <div class="hp-note">Глагол запиши как «инфинитив – форма из текста», существительное — в начальной форме.</div>
-    ${addFormHtml({ he })}
-    ${sentHe && bareHe0(sentHe) !== bareHe0(he) ? `<div class="hp-note">Пример из текста — заполни перевод, чтобы сохранить его:</div>
-      <div class="stack man-ex"><input type="text" class="he-input mx-he" dir="rtl" value="${esc(sentHe)}"><input type="text" class="mx-ru" placeholder="Перевод примера (необязательно)"></div>` : ""}`;
+    ${aiKey() ? "" : `<div class="hp-note">Глагол запиши как «инфинитив – форма из текста», существительное — в начальной форме.</div>`}
+    ${sentHe && bareHe0(sentHe) !== bareHe0(he) ? `<div class="af-details" ${aiKey() ? "hidden" : ""}><div class="hp-note">Пример из текста — заполни перевод, чтобы сохранить его:</div>
+      <div class="stack man-ex"><input type="text" class="he-input mx-he" dir="rtl" value="${esc(sentHe)}"><input type="text" class="mx-ru" placeholder="Перевод примера (необязательно)"></div></div>` : ""}
+    ${addFormHtml({ he })}`;
   function bindManualForm(box, he) {
     box.querySelector(".af-save").addEventListener("click", async (ev) => {
       ev.stopImmediatePropagation();
@@ -1298,7 +1349,7 @@
     if (man) {
       const he = popEntries[+man.dataset.manual].manual, box = pop.querySelector(`[data-box="${man.dataset.manual}"]`);
       man.remove(); box.hidden = false; box.innerHTML = manualFormHtml(he, popSentHe); bindManualForm(box, he);
-      bindAiButton(box.querySelector(".add-form"), popSentHe);
+      bindAiButton(box.querySelector(".add-form"), popSentHe); bindCompactForm(box, popSentHe);
       if (aiKey()) aiFillForm(box, he, popSentHe); else box.querySelector(".ai-status").innerHTML = `<button class="icon" data-ai-setup>✨ Подключить автоперевод</button>`;
       return;
     }
@@ -1323,10 +1374,17 @@
   });
   document.addEventListener("mousedown", (e) => { if (!pop.hidden && !pop.contains(e.target)) hideHint(); });
   document.addEventListener("touchstart", (e) => { if (!pop.hidden && !pop.contains(e.target)) hideHint(); }, { passive: true });
-  let selTimer;
+  let selTimer, lastSelSig = "";
   document.addEventListener("selectionchange", () => {
     clearTimeout(selTimer);
-    selTimer = setTimeout(() => { const sel = getSelection(); if (sel.rangeCount && !sel.isCollapsed) showHint(sel); }, 350);
+    selTimer = setTimeout(() => {
+      const sel = getSelection(); if (!sel.rangeCount || sel.isCollapsed) return;
+      // то же выделение, окно уже открыто (например, поле в окне заполнилось переводом) — не перерисовываем
+      const r = sel.getRangeAt(0), sig = sel.toString() + "|" + r.startOffset + "|" + r.endOffset;
+      if (!pop.hidden && sig === lastSelSig) return;
+      if (pop.contains(sel.anchorNode)) return;
+      lastSelSig = sig; showHint(sel);
+    }, 350);
   });
 
   // ---------- раздел «Практика» ----------
@@ -1379,7 +1437,15 @@
             </a>`;
           }).join("")}
         </section>`).join("") : `<div class="empty">Пока нет заданий.</div>`}`;
-    const wordRow = () => `<div class="grid3 ew-row"><input type="text" class="he-input ew-he" dir="rtl" placeholder="Иврит"><input type="text" class="ew-ru" placeholder="Перевод (можно потом)"><input type="text" class="ew-tr" placeholder="Произношение"></div>`;
+    const wordRow = () => aiKey()
+      ? `<div class="ew-row ew-compact"><input type="text" class="he-input ew-he" dir="rtl" placeholder="Слово на иврите — перевод подставит Claude">
+          <div class="ew-preview item-meta"></div>
+          <div class="grid3 ew-fields" hidden><input type="text" class="ew-ru" placeholder="Перевод"><input type="text" class="ew-tr" placeholder="Произношение"><span></span></div></div>`
+      : `<div class="grid3 ew-row"><input type="text" class="he-input ew-he" dir="rtl" placeholder="Иврит"><input type="text" class="ew-ru" placeholder="Перевод (можно потом)"><input type="text" class="ew-tr" placeholder="Произношение"></div>`;
+    $("#exWordRows").addEventListener("click", (e) => {
+      const b = e.target.closest(".ew-edit"); if (!b) return;
+      const row = b.closest(".ew-row"); row.querySelector(".ew-fields").hidden = false; row.querySelector(".ew-preview").hidden = true;
+    });
     $("#exWordRows").innerHTML = wordRow();
     $("#exWordMore").addEventListener("click", () => $("#exWordRows").insertAdjacentHTML("beforeend", wordRow()));
     // автоперевод слова урока, когда ушла из поля иврита, а перевод пустой
@@ -1388,12 +1454,14 @@
       const row = inp.closest(".ew-row"), he = inp.value.trim(), ru = row.querySelector(".ew-ru");
       if (!he || ru.value.trim() || row.dataset.aiFor === he) return;
       row.dataset.aiFor = he; ru.placeholder = "✨ Claude переводит…";
+      const pv = row.querySelector(".ew-preview"); if (pv) pv.textContent = "✨ Claude переводит…";
       try {
         const a = await aiTranslate(he);
         if (!ru.value.trim()) ru.value = a.ru;
         const tr = row.querySelector(".ew-tr"); if (!tr.value.trim()) tr.value = a.tr;
         inp.value = a.he || he; row.dataset.note = a.note || ""; row.dataset.root = a.root || ""; row.dataset.aiFor = inp.value;
-      } catch (err) { toast(err.message); }
+        if (pv) pv.innerHTML = `<b>${esc(ru.value)}</b> · ${esc(tr.value)}${a.root ? ` · корень <bdi dir="rtl" class="he-inline">${esc(a.root)}</bdi>` : ""} <button class="icon ew-edit" type="button">✎ поправить</button>`;
+      } catch (err) { toast(err.message); if (pv) { pv.textContent = ""; row.querySelector(".ew-fields").hidden = false; } }
       ru.placeholder = "Перевод (можно потом)";
     });
     $("#exLesson").addEventListener("change", (e) => {
