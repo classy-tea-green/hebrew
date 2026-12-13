@@ -337,3 +337,6 @@ mark.mine-hl { background: var(--accent-soft); color: inherit; border-radius: 2p
 .ew-preview { margin-top: 3px; }
 .ew-preview:empty { display: none; }
 [hidden] { display: none !important; }
+
+/* подсказки в полях иврита — обычным мелким шрифтом, крупный только сам иврит */
+.he-input::placeholder, input::placeholder, textarea::placeholder { font-family: "Rubik", system-ui, sans-serif; font-size: 14px; }
