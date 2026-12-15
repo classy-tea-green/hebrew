@@ -590,7 +590,7 @@
       ${x.tr ? `<div class="hp-tr">${esc(x.tr)}</div>` : ""}
       ${x.learned ? `<div class="item-meta">✓ выучен в карточках · <button class="icon" data-exunlearn="${x.id}">вернуть в практику</button></div>` : ""}
     </div>`;
-  const REPO = "classy-tea-green/hebrew";
+  const REPO = "katy-lesnova/hebrew";
   function fixUrl(e, where) {
     const body = `**Иврит:** ${e.he || ""}\n**Перевод в приложении:** ${e.ru || ""}\n**Произношение:** ${e.tr || ""}\n**Где:** ${where || ""}\n\n**Что исправить:**\n\n\n_(можно вставить скриншот из словаря — Cmd+V прямо сюда)_`;
     return `https://github.com/${REPO}/issues/new?labels=${encodeURIComponent("правка")}&title=${encodeURIComponent("Правка: " + (e.he || e.ru || ""))}&body=${encodeURIComponent(body)}`;
@@ -1669,8 +1669,8 @@
     refreshUserWords(); route();
   }
 
-  // --- копия в закрытый репозиторий GitHub (classy-tea-green/hebrew-data), автоматически после изменений ---
-  const DATA_REPO = "classy-tea-green/hebrew-data", DATA_FILE = "backup.json";
+  // --- копия в закрытый репозиторий GitHub (katy-lesnova/hebrew-data), автоматически после изменений ---
+  const DATA_REPO = "katy-lesnova/hebrew-data", DATA_FILE = "backup.json";
   const ghToken = () => localStorage.getItem("ghToken") || "";
   const ghUrl = `https://api.github.com/repos/${DATA_REPO}/contents/${DATA_FILE}`;
   const ghHeaders = (accept = "application/vnd.github+json") => ({ Authorization: `Bearer ${ghToken()}`, Accept: accept, "X-GitHub-Api-Version": "2022-11-28" });
