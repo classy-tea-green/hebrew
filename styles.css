@@ -340,3 +340,5 @@ mark.mine-hl { background: var(--accent-soft); color: inherit; border-radius: 2p
 
 /* подсказки в полях иврита — обычным мелким шрифтом, крупный только сам иврит */
 .he-input::placeholder, input::placeholder, textarea::placeholder { font-family: "Rubik", system-ui, sans-serif; font-size: 14px; }
+
+.sent-edit { min-height: 70px; }

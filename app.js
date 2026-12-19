@@ -1548,16 +1548,33 @@
           <div class="inline">
             <button class="icon" data-say="${esc(x.text)}" title="Послушать">🔊</button>
             <button class="icon" data-sent-rec="${esc(x.text)}" title="Записать это предложение">🎙</button>
+            <button class="icon" data-sent-edit="${x.id}" title="Исправить">✎</button>
             <button class="icon danger" data-sent-del="${x.id}" title="Удалить">✕</button>
           </div>
         </div>
-        <div class="item-meta">${fmtDate(x.date)}</div>
+        <div class="item-meta">${fmtDate(x.date)}${x.edited ? ` · исправлено ${fmtDate(x.edited)}` : ""}</div>
       </div>`).join("");
   }
   function bindSentences(key) {
     const box = $("#sentList");
     box.querySelectorAll("[data-say]").forEach((el) => el.addEventListener("click", () => speak(el.dataset.say)));
     box.querySelectorAll("[data-sent-rec]").forEach((el) => el.addEventListener("click", () => { $("#recText").value = el.dataset.sentRec; $("#recSection").scrollIntoView({ behavior: "smooth" }); }));
+    // исправить сохранённое предложение прямо в списке
+    box.querySelectorAll("[data-sent-edit]").forEach((b) => b.addEventListener("click", () => {
+      const id = b.dataset.sentEdit, item = b.closest(".item");
+      const x = get(key).sentences.find((y) => y.id === id); if (!x) return;
+      item.innerHTML = `<textarea class="he-input sent-edit" dir="rtl">${esc(x.text)}</textarea>
+        <div class="inline" style="margin-top:6px"><button class="icon" data-say-edit>🔊 Послушать</button><button class="primary" data-save-edit>Сохранить</button><button class="ghost" data-cancel-edit>Отмена</button></div>`;
+      const ta = item.querySelector("textarea"); ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length);
+      const rerenderList = () => { box.innerHTML = renderSentences(get(key).sentences); bindSentences(key); };
+      item.querySelector("[data-say-edit]").addEventListener("click", () => speak(ta.value));
+      item.querySelector("[data-cancel-edit]").addEventListener("click", rerenderList);
+      item.querySelector("[data-save-edit]").addEventListener("click", async () => {
+        const t = ta.value.trim(); if (!t) return toast("Пустое предложение — если не нужно, удали его ✕");
+        await update(key, (v) => { const y = v.sentences.find((z) => z.id === id); if (y && y.text !== t) { y.text = t; y.edited = Date.now(); } });
+        rerenderList(); toast("Исправлено");
+      });
+    }));
     box.querySelectorAll("[data-sent-del]").forEach((b) => b.addEventListener("click", async () => {
       await update(key, (v) => (v.sentences = v.sentences.filter((x) => x.id !== b.dataset.sentDel)));
       b.closest(".item").remove();
